@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;" />
+  <title>Setup Launcher</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- ------------------------------------------------------ sidebar -->
+    <aside class="sidebar">
+      <header class="sidebar-head">
+        <h1>Setups</h1>
+        <button id="btn-refresh" class="icon-btn" title="Reload from disk">&#x21bb;</button>
+      </header>
+
+      <div class="sidebar-actions">
+        <button id="btn-new-prompt" class="btn btn-primary">New from prompt</button>
+        <button id="btn-capture" class="btn">Capture layout</button>
+      </div>
+
+      <ul id="setup-list" class="setup-list"></ul>
+
+      <footer class="sidebar-foot">
+        <button id="btn-open-folder" class="link-btn">Open setups folder</button>
+        <div id="root-path" class="muted tiny"></div>
+      </footer>
+    </aside>
+
+    <!-- ------------------------------------------------------- detail -->
+    <main class="detail">
+      <div id="empty-state" class="empty">
+        <h2>No setup selected</h2>
+        <p>Pick a setup on the left, or create one.</p>
+        <p class="muted">
+          <strong>Capture layout</strong> snapshots the windows you have open right now.<br />
+          <strong>New from prompt</strong> saves a description and copies a request
+          you can paste into Claude Code to have the steps written for you.
+        </p>
+      </div>
+
+      <div id="detail-body" class="hidden">
+        <header class="detail-head">
+          <div class="detail-title">
+            <h2 id="d-name"></h2>
+            <p id="d-desc" class="muted"></p>
+          </div>
+          <div class="detail-actions">
+            <button id="btn-run" class="btn btn-primary btn-lg">Run setup</button>
+          </div>
+        </header>
+
+        <div id="d-blocked" class="blocked hidden"></div>
+        <div id="d-problems" class="problems hidden"></div>
+
+        <nav class="tabs">
+          <button class="tab is-active" data-tab="steps">Steps</button>
+          <button class="tab" data-tab="json">JSON</button>
+          <button class="tab" data-tab="displays">Displays</button>
+          <button class="tab" data-tab="options">Options</button>
+          <button class="tab" data-tab="log">Run log</button>
+        </nav>
+
+        <!-- steps -->
+        <section class="panel is-active" data-panel="steps">
+          <div id="d-prompt-box" class="prompt-box hidden">
+            <div class="prompt-box-head">
+              <span class="badge">Prompt</span>
+              <button id="btn-copy-request" class="link-btn">Copy request for Claude Code</button>
+            </div>
+            <p id="d-prompt"></p>
+          </div>
+          <ol id="d-steps" class="steps"></ol>
+          <div id="d-no-steps" class="empty-small hidden">
+            <p>This setup has no steps yet.</p>
+            <p class="muted">Paste the copied request into Claude Code and the plan will be written here.</p>
+          </div>
+        </section>
+
+        <!-- json -->
+        <section class="panel" data-panel="json">
+          <div class="editor-bar">
+            <button id="btn-save-json" class="btn btn-primary">Save</button>
+            <button id="btn-revert-json" class="btn">Revert</button>
+            <button id="btn-open-editor" class="link-btn">Open in default editor</button>
+            <span id="json-status" class="status"></span>
+          </div>
+          <textarea id="json-editor" spellcheck="false"></textarea>
+        </section>
+
+        <!-- displays -->
+        <section class="panel" data-panel="displays">
+          <div class="section-head">
+            <h3>Monitors this setup needs</h3>
+            <p class="muted tiny">
+              The setup will not run unless these are connected. Monitors are matched by
+              hardware identity, not by position, so unplugging and replugging is fine.
+            </p>
+          </div>
+          <div id="req-list" class="req-list"></div>
+
+          <div class="option-row">
+            <div>
+              <strong>Also require an exact monitor count</strong>
+              <p class="muted tiny">Blocks the setup if a different number of screens is connected.</p>
+            </div>
+            <div class="inline">
+              <select id="req-count-mode">
+                <option value="off">Off</option>
+                <option value="exact">Exactly</option>
+                <option value="atLeast">At least</option>
+              </select>
+              <input type="number" id="req-count" min="1" max="8" step="1" />
+            </div>
+          </div>
+
+          <div class="section-head" style="margin-top:22px">
+            <h3>Connected right now</h3>
+            <p class="muted tiny">Rename a monitor to give it a label you will recognise.</p>
+          </div>
+          <div id="display-list" class="display-list"></div>
+        </section>
+
+        <!-- options -->
+        <section class="panel" data-panel="options">
+          <div class="option-row">
+            <div>
+              <strong>Run at startup</strong>
+              <p class="muted tiny">Adds a shortcut to your Windows Startup folder. Only one setup can hold this.</p>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="opt-startup" />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="option-row indent" id="opt-delay-row">
+            <div>
+              <span>Wait before running</span>
+              <p class="muted tiny">Gives the desktop time to settle after login.</p>
+            </div>
+            <div class="inline">
+              <input type="number" id="opt-delay" min="0" max="120" step="1" />
+              <span class="muted">seconds</span>
+            </div>
+          </div>
+
+          <div class="option-row">
+            <div>
+              <strong>Desktop shortcut</strong>
+              <p class="muted tiny">Double-click it to apply this setup without opening this app.</p>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="opt-desktop" />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="option-row">
+            <div>
+              <strong>Rename</strong>
+              <p class="muted tiny">Also renames the file on disk.</p>
+            </div>
+            <div class="inline">
+              <input type="text" id="opt-name" />
+              <button id="btn-rename" class="btn">Rename</button>
+            </div>
+          </div>
+
+          <div class="option-row danger-row">
+            <div>
+              <strong>Delete setup</strong>
+              <p class="muted tiny">Removes the file, its desktop shortcut and any startup entry.</p>
+            </div>
+            <button id="btn-delete" class="btn btn-danger">Delete</button>
+          </div>
+        </section>
+
+        <!-- log -->
+        <section class="panel" data-panel="log">
+          <div class="editor-bar">
+            <button id="btn-clear-log" class="btn">Clear</button>
+            <span id="log-status" class="status"></span>
+          </div>
+          <div id="run-log" class="log"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- ------------------------------------------------------- modals -->
+  <div id="modal-prompt" class="modal hidden">
+    <div class="modal-card">
+      <h3>New setup from a prompt</h3>
+      <label>Name</label>
+      <input type="text" id="prompt-name" placeholder="Work" />
+      <label>Describe what should happen</label>
+      <textarea id="prompt-text" rows="7" placeholder="Open VS Code on C:\projects\api on the left half of the screen, Chrome with Gmail and Jira on the right half, and start Docker Desktop minimised."></textarea>
+      <p class="muted tiny">
+        This saves a draft and copies a request to your clipboard. Paste it into
+        Claude Code and the steps get written straight into this setup.
+      </p>
+      <div class="modal-actions">
+        <button id="prompt-cancel" class="btn">Cancel</button>
+        <button id="prompt-save" class="btn btn-primary">Create draft &amp; copy request</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-capture" class="modal hidden">
+    <div class="modal-card wide">
+      <h3>Capture the current layout</h3>
+      <label>Name</label>
+      <input type="text" id="capture-name" placeholder="Work" />
+      <div id="capture-monitors" class="capture-monitors hidden"></div>
+      <div class="capture-head">
+        <span class="muted tiny">Tick the windows to include.</span>
+        <div>
+          <button id="capture-all" class="link-btn">All</button>
+          <button id="capture-none" class="link-btn">None</button>
+        </div>
+      </div>
+      <div id="capture-list" class="capture-list"></div>
+      <label class="check-row hidden" id="capture-count-row">
+        <input type="checkbox" id="capture-require-count" />
+        <span>Also require exactly this many monitors to be connected</span>
+      </label>
+      <div class="modal-actions">
+        <button id="capture-cancel" class="btn">Cancel</button>
+        <button id="capture-save" class="btn btn-primary">Create setup</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

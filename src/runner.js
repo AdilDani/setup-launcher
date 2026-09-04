@@ -1,0 +1,374 @@
+'use strict';
+/**
+ * Executes a setup plan: launches things, waits for their windows to appear,
+ * then positions them. Every step reports progress through `onEvent` so the UI
+ * can show a live log, and a failing step never aborts the rest of the run.
+ */
+const { spawn } = require('child_process');
+const path = require('path');
+const win32 = require('./win32');
+const layout = require('./layout');
+const displays = require('./displays');
+const { resolveApp } = require('./apps');
+
+const DEFAULT_WAIT_MS = 15000;
+const POLL_MS = 150;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* --------------------------------------------------------------- matching */
+
+function toRegExp(v) {
+  if (v == null) return null;
+  if (v instanceof RegExp) return v;
+  const s = String(v);
+  const m = /^\/(.*)\/([gimsuy]*)$/.exec(s);   // "/^Gmail/i" style
+  if (m) return new RegExp(m[1], m[2]);
+  return new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); // substring
+}
+
+/** Does a window description satisfy a match spec? */
+function windowMatches(w, spec) {
+  if (!spec) return true;
+  if (spec.process) {
+    const want = String(spec.process).toLowerCase();
+    if (String(w.process || '').toLowerCase() !== want) return false;
+  }
+  if (spec.class && String(w.className || '').toLowerCase() !== String(spec.class).toLowerCase()) return false;
+  if (spec.title && !toRegExp(spec.title).test(w.title || '')) return false;
+  if (spec.titleNot && toRegExp(spec.titleNot).test(w.title || '')) return false;
+  if (spec.exe) {
+    const want = String(spec.exe).toLowerCase();
+    if (!String(w.exePath || '').toLowerCase().includes(want)) return false;
+  }
+  return true;
+}
+
+function findWindows(spec) {
+  return win32.listWindows().filter((w) => windowMatches(w, spec));
+}
+
+/**
+ * Wait for a window satisfying `spec` that was not in `before`.
+ * Returns the window description, or null on timeout.
+ */
+async function waitForNewWindow(spec, before, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  const seen = new Set(before);
+  let lastSeen = null;
+  while (Date.now() < deadline) {
+    const candidates = win32.listWindows().filter((w) => !seen.has(w.id) && windowMatches(w, spec));
+    if (candidates.length) {
+      lastSeen = candidates[0];
+      // Give the app a beat to finish sizing itself before we override it,
+      // otherwise the app's own restore-geometry lands after ours.
+      await sleep(250);
+      const still = win32.listWindows().find((w) => w.id === lastSeen.id);
+      return still || lastSeen;
+    }
+    await sleep(POLL_MS);
+  }
+  return null;
+}
+
+/* -------------------------------------------------------------- launching */
+
+function spawnDetached(cmd, args, opts = {}) {
+  const child = spawn(cmd, args, {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: !!opts.hidden,
+    cwd: opts.cwd || undefined,
+    env: opts.env ? { ...process.env, ...opts.env } : process.env,
+  });
+  child.unref();
+  return child;
+}
+
+/** Start whatever `resolveApp` gave us, whichever form it took. */
+function launchResolved(resolved, args, opts) {
+  switch (resolved.kind) {
+    case 'exe':
+      return spawnDetached(resolved.target, [...resolved.extraArgs, ...args], opts);
+    case 'appsfolder':
+      return spawnDetached('explorer.exe', [`shell:AppsFolder\\${resolved.target}`], opts);
+    case 'shell':
+    default:
+      // `start` needs an empty title argument first, or it eats the target.
+      return spawnDetached('cmd.exe', ['/c', 'start', '', resolved.target, ...args], opts);
+  }
+}
+
+/** Browser-specific command line for opening a set of tabs in one window. */
+function browserArgs(resolved, step) {
+  const urls = (step.tabs || []).filter(Boolean);
+  const extra = step.args || [];
+  if (resolved.browser === 'firefox') {
+    const [first, ...rest] = urls;
+    return [
+      ...(step.private ? ['-private-window'] : []),
+      ...(first ? ['-new-window', first] : ['-new-window']),
+      ...rest.flatMap((u) => ['-new-tab', u]),
+      ...extra,
+    ];
+  }
+  // Chromium family (Chrome, Edge, Brave)
+  return [
+    ...(step.newWindow === false ? [] : ['--new-window']),
+    ...(step.profile ? [`--profile-directory=${step.profile}`] : []),
+    ...(step.private ? ['--incognito'] : []),
+    ...extra,
+    ...urls,
+  ];
+}
+
+/* ------------------------------------------------------------- placement */
+
+function applyPlacement(win, step, monitors, log) {
+  if (!step.place && !step.state) return;
+  const { box, state } = layout.resolvePlace(step.place || { state: step.state }, { monitors, gap: step.gap });
+  const handle = win.handle;
+
+  if (box) {
+    const ok = win32.moveWindow(handle, box, { activate: !!step.focus });
+    log(ok ? 'place' : 'warn',
+      ok ? `positioned at ${box.x},${box.y} ${box.w}x${box.h}` : 'SetWindowPos was refused');
+    // Some apps (Electron ones especially) re-apply their own saved geometry
+    // just after showing; a second nudge makes placement stick.
+    setTimeout(() => { try { win32.moveWindow(handle, box, { activate: false }); } catch {} }, 400);
+  }
+  const finalState = step.state || (box ? null : state);
+  if (finalState && finalState !== 'normal') {
+    win32.setWindowState(handle, finalState);
+    log('place', `state -> ${finalState}`);
+  }
+  if (step.focus) win32.focusWindow(handle);
+}
+
+/* ----------------------------------------------------------- step runners */
+
+async function runLaunchStep(step, ctx) {
+  const { log, monitors } = ctx;
+  const isBrowser = step.type === 'browser';
+  const appName = step.app || step.browser || (isBrowser ? 'chrome' : null);
+  if (!appName) throw new Error('launch step needs an "app"');
+
+  const resolved = resolveApp(appName);
+  const matchSpec = {
+    ...(step.match || {}),
+    process: (step.match && step.match.process) || resolved.process || undefined,
+  };
+
+  // Reuse an already-open window instead of stacking duplicates, unless the
+  // step explicitly wants a fresh one.
+  const wantsNew = step.newWindow === true || (isBrowser && step.newWindow !== false);
+  if (!wantsNew && step.reuse !== false) {
+    const existing = findWindows(matchSpec);
+    if (existing.length) {
+      log('reuse', `${appName}: reusing open window "${trim(existing[0].title)}"`);
+      applyPlacement(existing[0], step, monitors, log);
+      return existing[0];
+    }
+  }
+
+  const args = isBrowser ? browserArgs(resolved, step) : (step.args || []);
+  const before = new Set(win32.listWindows().map((w) => w.id));
+
+  log('launch', `${appName} (${resolved.source}) ${args.length ? args.join(' ') : ''}`.trim());
+  try {
+    launchResolved(resolved, args, { cwd: step.cwd, hidden: step.hidden, env: step.env });
+  } catch (err) {
+    throw new Error(`could not start ${appName}: ${err.message}`);
+  }
+
+  if (step.place || step.state || step.focus) {
+    const waitMs = step.waitMs || DEFAULT_WAIT_MS;
+    const win = await waitForNewWindow(matchSpec, before, waitMs);
+    if (!win) {
+      // Falling back to any matching window covers apps that reuse an existing
+      // process (VS Code, browsers) and so never create a "new" one.
+      const any = findWindows(matchSpec);
+      if (any.length) {
+        log('warn', `${appName}: no new window appeared, positioning the existing one`);
+        applyPlacement(any[any.length - 1], step, monitors, log);
+        return any[any.length - 1];
+      }
+      log('warn', `${appName}: no window within ${waitMs}ms, left unpositioned`);
+      return null;
+    }
+    log('ok', `window "${trim(win.title)}"`);
+    applyPlacement(win, step, monitors, log);
+    return win;
+  }
+  return null;
+}
+
+async function runOpenStep(step, ctx) {
+  const { log, monitors } = ctx;
+  const target = step.target || step.path;
+  if (!target) throw new Error('open step needs a "target"');
+
+  const before = new Set(win32.listWindows().map((w) => w.id));
+  if (step.with) {
+    const resolved = resolveApp(step.with);
+    log('open', `${target} with ${step.with}`);
+    launchResolved(resolved, [...(step.args || []), target], { cwd: step.cwd });
+    if (!step.match) step.match = { process: resolved.process };
+  } else {
+    log('open', target);
+    spawnDetached('cmd.exe', ['/c', 'start', '', target], { cwd: step.cwd });
+  }
+
+  if (step.place || step.state) {
+    const win = await waitForNewWindow(step.match || {}, before, step.waitMs || DEFAULT_WAIT_MS);
+    if (win) {
+      log('ok', `window "${trim(win.title)}"`);
+      applyPlacement(win, step, monitors, log);
+      return win;
+    }
+    log('warn', 'opened, but no matching window appeared to position');
+  }
+  return null;
+}
+
+function runCommandStep(step, ctx) {
+  const { log } = ctx;
+  const cmd = step.command;
+  if (!cmd) throw new Error('run step needs a "command"');
+  log('run', cmd);
+
+  return new Promise((resolve, reject) => {
+    const usePs = step.shell === 'powershell';
+    const child = usePs
+      ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd],
+              { detached: !step.wait, stdio: 'ignore', windowsHide: step.hidden !== false, cwd: step.cwd })
+      : spawn('cmd.exe', ['/c', cmd],
+              { detached: !step.wait, stdio: 'ignore', windowsHide: step.hidden !== false, cwd: step.cwd });
+
+    if (!step.wait) { child.unref(); return resolve(null); }
+    child.on('error', reject);
+    child.on('exit', (code) => {
+      if (code === 0 || step.ignoreExitCode) resolve(null);
+      else reject(new Error(`command exited with code ${code}`));
+    });
+  });
+}
+
+function runCloseStep(step, ctx) {
+  const { log } = ctx;
+  const targets = findWindows(step.match || {});
+  if (!targets.length) { log('skip', 'nothing matched, nothing to close'); return null; }
+  for (const w of targets) {
+    win32.closeWindow(w.handle);
+    log('close', `${w.process} "${trim(w.title)}"`);
+  }
+  return null;
+}
+
+function runMoveStep(step, ctx) {
+  const { log, monitors } = ctx;
+  const targets = findWindows(step.match || {});
+  if (!targets.length) { log('warn', 'no window matched'); return null; }
+  const target = step.all ? targets : [targets[0]];
+  for (const w of target) {
+    log('move', `${w.process} "${trim(w.title)}"`);
+    applyPlacement(w, step, monitors, log);
+  }
+  return target[0];
+}
+
+function runFocusStep(step, ctx) {
+  const { log } = ctx;
+  const targets = findWindows(step.match || {});
+  if (!targets.length) { log('warn', 'no window matched'); return null; }
+  win32.focusWindow(targets[0].handle);
+  log('focus', `${targets[0].process} "${trim(targets[0].title)}"`);
+  return targets[0];
+}
+
+const trim = (s, n = 48) => {
+  const t = String(s || '');
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+};
+
+/* --------------------------------------------------------------- the run */
+
+const HANDLERS = {
+  launch: runLaunchStep,
+  browser: runLaunchStep,
+  app: runLaunchStep,
+  open: runOpenStep,
+  run: runCommandStep,
+  command: runCommandStep,
+  close: runCloseStep,
+  move: runMoveStep,
+  position: runMoveStep,
+  focus: runFocusStep,
+  delay: async (step, ctx) => { ctx.log('wait', `${step.ms || 500}ms`); await sleep(step.ms || 500); },
+  wait: async (step, ctx) => { ctx.log('wait', `${step.ms || 500}ms`); await sleep(step.ms || 500); },
+};
+
+/**
+ * @param {object} setup      a setup document ({ name, steps: [...] })
+ * @param {function} onEvent  ({phase, step, index, level, message}) => void
+ * @returns {Promise<{ok:boolean, errors:Array}>}
+ */
+async function runSetup(setup, onEvent = () => {}, opts = {}) {
+  const monitors = displays.listDisplays({ refresh: true, nameOverrides: opts.nameOverrides || {} });
+  const steps = setup.steps || [];
+  const errors = [];
+
+  // Monitor requirements are checked before anything launches. Half-applying a
+  // three-screen layout onto one screen is worse than not starting at all.
+  const requirements = displays.checkRequirements(setup.requires, monitors);
+  if (!requirements.ok) {
+    onEvent({
+      phase: 'blocked',
+      level: 'error',
+      message: `Cannot run "${setup.name || setup.id}": ${requirements.problems.join('; ')}`,
+      requirements,
+    });
+    return { ok: false, blocked: true, requirements, errors: requirements.problems.map((message) => ({ message })) };
+  }
+
+  onEvent({
+    phase: 'start',
+    message: `Running "${setup.name || setup.id}" — ${steps.length} step(s)`
+      + (monitors.length > 1 ? ` on ${monitors.length} monitors` : ''),
+    total: steps.length,
+  });
+
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    const label = step.label || step.app || step.browser || step.target || step.command || step.type;
+    const log = (level, message) => onEvent({ phase: 'step', index: i, step, level, message, label });
+
+    const handler = HANDLERS[step.type];
+    if (!handler) {
+      const message = `unknown step type "${step.type}"`;
+      errors.push({ index: i, message });
+      onEvent({ phase: 'step', index: i, step, level: 'error', message, label });
+      continue;
+    }
+
+    onEvent({ phase: 'step-start', index: i, step, label, message: `${i + 1}/${steps.length} ${label}` });
+    try {
+      const ctx = { log, monitors, setup };
+      await handler(step, ctx);
+      if (step.after) await sleep(step.after);
+    } catch (err) {
+      errors.push({ index: i, message: err.message });
+      onEvent({ phase: 'step', index: i, step, level: 'error', message: err.message, label });
+    }
+  }
+
+  onEvent({
+    phase: 'done',
+    level: errors.length ? 'warn' : 'ok',
+    message: errors.length ? `Finished with ${errors.length} problem(s)` : 'Finished',
+    errors,
+  });
+  return { ok: errors.length === 0, blocked: false, errors };
+}
+
+module.exports = { runSetup, findWindows, windowMatches, waitForNewWindow };

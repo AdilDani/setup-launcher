@@ -1,0 +1,22 @@
+{
+  "name": "setup-launcher",
+  "version": "0.1.0",
+  "description": "Define desktop setups (apps, windows, tabs, commands) and apply them with one double-click.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "probe": "node tools/probe.js"
+  },
+  "author": "danad",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^33.2.0"
+  },
+  "dependencies": {
+    "koffi": "^2.9.0"
+  },
+  "allowScripts": {
+    "electron@33.4.11": true,
+    "koffi@2.16.3": true
+  }
+}

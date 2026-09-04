@@ -1,0 +1,33 @@
+{
+  "name": "Example — split screen",
+  "description": "A worked example showing each step type. Edit it or delete it.",
+  "createdFrom": "manual",
+  "steps": [
+    {
+      "type": "launch",
+      "label": "Editor on the left",
+      "app": "code",
+      "place": "left-two-thirds",
+      "waitMs": 20000
+    },
+    {
+      "type": "browser",
+      "label": "Reference tabs on the right",
+      "browser": "chrome",
+      "tabs": [
+        "https://developer.mozilla.org",
+        "https://github.com/notifications"
+      ],
+      "place": "right-third"
+    },
+    {
+      "type": "delay",
+      "ms": 400
+    },
+    {
+      "type": "focus",
+      "label": "Finish with the editor focused",
+      "match": { "process": "Code.exe" }
+    }
+  ]
+}
