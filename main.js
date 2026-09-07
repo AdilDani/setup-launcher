@@ -92,6 +92,9 @@ function createWindow() {
     backgroundColor: '#14161a',
     icon: fs.existsSync(ICON) ? ICON : undefined,
     autoHideMenuBar: true,
+    // Stay hidden until the first frame is painted, rather than showing an
+    // empty frame while the renderer boots.
+    show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -100,6 +103,7 @@ function createWindow() {
     },
   });
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 

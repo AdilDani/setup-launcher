@@ -6,6 +6,7 @@
  *   node tools/probe.js monitors       list monitors and work areas
  *   node tools/probe.js run <file>     execute a plan file
  *   node tools/probe.js resolve <app>  show how an app name resolves
+ *   node tools/probe.js cover          what is covering the screen, front first
  */
 const fs = require('fs');
 const win32 = require('../src/win32');
@@ -36,6 +37,29 @@ async function main() {
     case 'resolve':
       console.log(JSON.stringify(resolveApp(arg), null, 2));
       break;
+
+    // Run this while the screen looks wrong: the culprit is whatever real,
+    // uncloaked window sits at the front covering the whole display.
+    case 'cover': {
+      const mon = win32.listMonitors()[0];
+      console.log(`screen ${mon.bounds.w}x${mon.bounds.h}\n`);
+      const all = win32.listWindows({ all: true });
+      let rank = 0;
+      for (const w of all) {
+        const b = w.outerBounds;
+        if (!b || b.w < mon.bounds.w * 0.9 || b.h < mon.bounds.h * 0.7) continue;
+        rank++;
+        const flags = [
+          w.cloaked ? 'cloaked' : 'VISIBLE',
+          w.minimized ? 'minimized' : '',
+        ].filter(Boolean).join(' ');
+        console.log(
+          `${String(rank).padStart(2)}. ${pad(w.process, 22)}${pad(w.className, 28)}` +
+          `${pad(`${b.w}x${b.h}`, 12)}${pad(flags, 18)}${String(w.title).slice(0, 30)}`);
+      }
+      console.log('\nThe first VISIBLE row is what you are actually looking at.');
+      break;
+    }
 
     case 'run': {
       const setup = JSON.parse(fs.readFileSync(arg, 'utf8'));

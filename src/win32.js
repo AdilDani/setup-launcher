@@ -3,10 +3,11 @@
  * Thin binding over the Win32 APIs this app needs: enumerating top-level
  * windows, reading their geometry, and moving them.
  *
- * Everything here works in PHYSICAL pixels. The process is made per-monitor
- * DPI aware on load so GetWindowRect and the monitor work areas agree with
- * each other; mixing in Electron's screen module (which reports scaled DIPs)
- * would silently break placement on a scaled display.
+ * Everything here works in PHYSICAL pixels, so GetWindowRect and the monitor
+ * work areas agree with each other; mixing in Electron's screen module (which
+ * reports scaled DIPs) would silently break placement on a scaled display.
+ * Under plain node the process is made per-monitor DPI aware on load — see
+ * ensureDpiAware for why that is deliberately skipped inside Electron.
  */
 const koffi = require('koffi');
 
@@ -102,10 +103,18 @@ const SHELL_CLASSES = new Set([
 
 /* -------------------------------------------------------------- helpers */
 
-// Ask for per-monitor v2 awareness. Electron already does this and a second
-// call fails harmlessly; plain node invocations (tools/probe.js) need it, or
-// every coordinate comes back pre-scaled and placement lands in the wrong spot.
+/**
+ * Ask for per-monitor v2 awareness — but only outside Electron.
+ *
+ * Plain node (tools/probe.js, the tests) needs it, or every coordinate comes
+ * back pre-scaled and placement lands in the wrong spot. Electron already runs
+ * per-monitor v2 aware, and this module is imported by the main process while
+ * Chromium is still bringing up its compositor; re-asserting DPI awareness
+ * underneath it is at best a no-op and at worst corrupts that compositor's
+ * state, which shows up as full-screen rendering artefacts.
+ */
 function ensureDpiAware() {
+  if (process.versions && process.versions.electron) return;
   try {
     const f = user32.func('bool __stdcall SetProcessDpiAwarenessContext(intptr_t value)');
     f(-4); // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
@@ -262,6 +271,7 @@ function describeWindow(hwnd) {
     process: exePath ? exePath.split('\\').pop() : null,
     bounds: getFrameBounds(hwnd),
     outerBounds: getWindowRect(hwnd),
+    cloaked: isCloaked(hwnd),
     maximized: !!IsZoomed(hwnd),
     minimized: !!IsIconic(hwnd),
     monitorIndex: monitorIndexForWindow(hwnd),
@@ -408,6 +418,6 @@ module.exports = {
   listWindows, listMonitors, invalidateMonitors, listDisplayDevices, describeWindow, hwndId,
   moveWindow, setWindowState, focusWindow, closeWindow, restore,
   getFrameBounds, getWindowRect, getWindowTitle, getClassName,
-  getProcessId, getProcessPath, monitorIndexForWindow,
+  getProcessId, getProcessPath, monitorIndexForWindow, isCloaked,
   windowStillExists, isManageableWindow,
 };
