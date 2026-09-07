@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('api', {
   createDraft: (name, prompt) => call('setups:createDraft', name, prompt),
   remove: (id) => call('setups:delete', id),
   rename: (id, name) => call('setups:rename', id, name),
+  setStepEnabled: (id, index, enabled) => call('setups:setStepEnabled', id, index, enabled),
   validate: (id) => call('setups:validate', id),
   run: (id) => call('setups:run', id),
 

@@ -161,6 +161,18 @@ function registerIpc() {
     return true;
   });
   handle('setups:rename', (id, name) => setups.renameSetup(id, name));
+
+  handle('setups:setStepEnabled', (id, index, enabled) => {
+    const doc = setups.readSetup(id);
+    const step = (doc.steps || [])[index];
+    if (!step) throw new Error(`step ${index + 1} does not exist`);
+    // Enabled is the default, so record only the exception. Keeps hand-written
+    // and captured files free of `"enabled": true` on every step.
+    if (enabled) delete step.enabled;
+    else step.enabled = false;
+    setups.writeSetup(id, doc);
+    return doc.steps.filter((s) => s.enabled !== false).length;
+  });
   handle('setups:validate', (id) => setups.validateSetup(setups.readSetup(id)));
 
   handle('setups:run', async (id) => {

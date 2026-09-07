@@ -69,8 +69,9 @@ function clearBusy() {
   // The run button has its own rules: no steps, or unmet monitor requirements.
   const meta = currentMeta();
   const steps = (state.current && state.current.steps) || [];
+  const active = steps.filter((s) => s.enabled !== false).length;
   const run = $('#btn-run');
-  if (run) run.disabled = steps.length === 0 || meta.requirementOk === false;
+  if (run) run.disabled = active === 0 || meta.requirementOk === false;
 }
 
 /** Run an async task with the busy indicator up, releasing it either way. */
@@ -152,7 +153,11 @@ function renderList() {
     else if (s.problems && s.problems.length) row.appendChild(el('span', 'pill bad', 'check'));
     li.appendChild(row);
 
-    const bits = [s.isDraft ? 'no steps yet' : `${s.stepCount} step${s.stepCount === 1 ? '' : 's'}`];
+    const n = s.activeStepCount != null ? s.activeStepCount : s.stepCount;
+    const muted = s.stepCount - n;
+    const bits = [s.isDraft
+      ? 'no steps yet'
+      : `${n} step${n === 1 ? '' : 's'}${muted ? ` (${muted} off)` : ''}`];
     if (s.requirementText) bits.push(s.requirementText);
     li.appendChild(el('div', 'meta', bits.join(' · ')));
 
@@ -232,11 +237,27 @@ function renderDetail() {
   const ol = $('#d-steps');
   ol.textContent = '';
   $('#d-no-steps').classList.toggle('hidden', steps.length > 0);
-  $('#btn-run').disabled = steps.length === 0 || blocked;
-  $('#btn-run').title = blocked ? (meta.requirementProblems || []).join(' · ') : '';
+  const activeSteps = steps.filter((s) => s.enabled !== false).length;
+  $('#btn-run').disabled = activeSteps === 0 || blocked;
+  $('#btn-run').title = blocked
+    ? (meta.requirementProblems || []).join(' · ')
+    : (activeSteps === 0 && steps.length ? 'Every step is disabled' : '');
 
   steps.forEach((step, i) => {
-    const li = el('li', 'step');
+    const off = step.enabled === false;
+    const li = el('li', `step${off ? ' is-off' : ''}`);
+
+    // Muting a step keeps it in the file; it is skipped, not deleted.
+    const sw = el('label', 'switch switch-sm');
+    sw.title = off ? 'Disabled — click to include in runs' : 'Enabled — click to skip';
+    const cb = el('input');
+    cb.type = 'checkbox';
+    cb.checked = !off;
+    cb.addEventListener('change', () => toggleStep(i, cb.checked));
+    sw.appendChild(cb);
+    sw.appendChild(el('span', 'slider'));
+    li.appendChild(sw);
+
     li.appendChild(el('div', 'step-num', String(i + 1)));
 
     const main = el('div', 'step-main');
@@ -270,6 +291,16 @@ function renderDetail() {
   window.api.hasDesktopShortcut(doc.name || state.selectedId)
     .then((has) => { $('#opt-desktop').checked = !!has; })
     .catch(() => {});
+}
+
+/**
+ * Persist a step's on/off state. The file is the source of truth, so re-read
+ * rather than patching the in-memory copy and hoping they agree.
+ */
+async function toggleStep(index, enabled) {
+  await guard(() => window.api.setStepEnabled(state.selectedId, index, enabled));
+  await refresh({ keepSelection: true });
+  await select(state.selectedId);
 }
 
 /* ------------------------------------------------------------- displays */
@@ -452,6 +483,7 @@ async function runCurrent() {
   if (!state.selectedId || state.running) return;
   const steps = (state.current && state.current.steps) || [];
   if (!steps.length) { toast('This setup has no steps yet.', true); return; }
+  if (!steps.some((s) => s.enabled !== false)) { toast('Every step is disabled.', true); return; }
 
   const meta = currentMeta();
   if (meta.requirementOk === false) {

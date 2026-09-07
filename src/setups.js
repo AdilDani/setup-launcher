@@ -102,6 +102,8 @@ function listSetups() {
         requires: doc.requires || null,
         displays: doc.displays || null,
         stepCount: Array.isArray(doc.steps) ? doc.steps.length : 0,
+        activeStepCount: Array.isArray(doc.steps)
+          ? doc.steps.filter((s) => s && s.enabled !== false).length : 0,
         isDraft: !Array.isArray(doc.steps) || doc.steps.length === 0,
         problems: validateSetup(doc).problems,
         file: path.join(ROOT, f),
@@ -220,6 +222,9 @@ function validateSetup(doc) {
     if (step.type === 'open' && !step.target && !step.path) problems.push(`${at}: needs "target"`);
     if ((step.type === 'run' || step.type === 'command') && !step.command) problems.push(`${at}: needs "command"`);
     if (step.type === 'browser' && !step.browser && !step.app) problems.push(`${at}: needs "browser"`);
+    if (step.enabled != null && typeof step.enabled !== 'boolean') {
+      problems.push(`${at}: "enabled" must be true or false`);
+    }
     if (step.tabs && !Array.isArray(step.tabs)) problems.push(`${at}: "tabs" must be an array`);
     if (step.args && !Array.isArray(step.args)) problems.push(`${at}: "args" must be an array`);
     if (step.place) {

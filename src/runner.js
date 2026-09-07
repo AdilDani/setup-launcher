@@ -331,9 +331,11 @@ async function runSetup(setup, onEvent = () => {}, opts = {}) {
     return { ok: false, blocked: true, requirements, errors: requirements.problems.map((message) => ({ message })) };
   }
 
+  const active = steps.filter((s) => s.enabled !== false).length;
   onEvent({
     phase: 'start',
-    message: `Running "${setup.name || setup.id}" — ${steps.length} step(s)`
+    message: `Running "${setup.name || setup.id}" — ${active} step(s)`
+      + (active < steps.length ? ` (${steps.length - active} disabled)` : '')
       + (monitors.length > 1 ? ` on ${monitors.length} monitors` : ''),
     total: steps.length,
   });
@@ -342,6 +344,15 @@ async function runSetup(setup, onEvent = () => {}, opts = {}) {
     const step = steps[i];
     const label = step.label || step.app || step.browser || step.target || step.command || step.type;
     const log = (level, message) => onEvent({ phase: 'step', index: i, step, level, message, label });
+
+    // A step switched off in the UI stays in the file — it is muted, not lost.
+    if (step.enabled === false) {
+      onEvent({
+        phase: 'step-skip', index: i, step, label, level: 'skip',
+        message: `${i + 1}/${steps.length} ${label} — disabled`,
+      });
+      continue;
+    }
 
     const handler = HANDLERS[step.type];
     if (!handler) {

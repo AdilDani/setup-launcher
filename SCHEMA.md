@@ -18,6 +18,19 @@ Only `name` and `steps` matter to the runner. Steps run in order; a step that
 fails is logged and the run continues. `requires` is checked *before* anything
 launches — see *Monitors* below.
 
+### Turning a step off
+
+Any step may carry `"enabled": false`, and is then skipped instead of run:
+
+```json
+{ "type": "run", "command": "pnpm run dev:admin", "enabled": false }
+```
+
+The Steps tab has a toggle on each row for this. A disabled step stays in the
+file with its configuration intact — it is muted, not deleted — so it can be
+switched back on without retyping it. Omit the field for the normal case;
+`enabled` defaults to true.
+
 ---
 
 ## Step types
