@@ -1,16 +1,41 @@
 'use strict';
 /**
- * Setup storage: one JSON file per setup in a plain, easy-to-find folder.
+ * Setup storage: one JSON file per setup.
  *
- * The folder is deliberately not buried in AppData — these files are meant to
- * be opened in an editor and handed to Claude Code, so discoverability beats
- * convention here. Override with SETUP_LAUNCHER_DIR.
+ * The folder lives beside the app's other user data rather than inside the
+ * install, for one blunt reason: rebuilding overwrites the install, and your
+ * setups must survive that. The same path is used in development and when
+ * packaged, so there is exactly one place to look. Override with
+ * SETUP_LAUNCHER_DIR.
+ *
+ * The app shows this path in its footer and embeds it in the "copy request for
+ * Claude Code" text, so it stays discoverable without being hard-coded anywhere.
  */
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const layout = require('./layout');
 
-const ROOT = process.env.SETUP_LAUNCHER_DIR || path.join(__dirname, '..', 'setups');
+function defaultRoot() {
+  // Resolvable only inside Electron; tools/ and the tests run under plain node.
+  try {
+    const { app } = require('electron');
+    if (app && typeof app.getPath === 'function') {
+      return path.join(app.getPath('userData'), 'setups');
+    }
+  } catch { /* not running under Electron */ }
+
+  // Must match Electron's userData folder exactly, or the CLI tools would look
+  // somewhere the app never writes. Electron names it after package.json
+  // "name" ("setup-launcher"), not productName ("Setup Launcher").
+  const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+  return path.join(appData, 'setup-launcher', 'setups');
+}
+
+const ROOT = process.env.SETUP_LAUNCHER_DIR || defaultRoot();
+
+/** Examples shipped with the app, copied in once so a fresh install is not empty. */
+const SEED_DIR = path.join(__dirname, '..', 'setups');
 
 const KNOWN_TYPES = new Set([
   'launch', 'browser', 'app', 'open', 'run', 'command',
@@ -18,8 +43,26 @@ const KNOWN_TYPES = new Set([
 ]);
 
 function ensureDir() {
+  const existed = fs.existsSync(ROOT);
   fs.mkdirSync(ROOT, { recursive: true });
+  if (!existed) seedExamples();
   return ROOT;
+}
+
+/**
+ * Copy the bundled examples in on first run only. Never overwrites: a rebuild
+ * must not resurrect an example the user deliberately deleted.
+ */
+function seedExamples() {
+  if (path.resolve(SEED_DIR) === path.resolve(ROOT)) return;
+  let entries = [];
+  try { entries = fs.readdirSync(SEED_DIR); } catch { return; }
+  for (const f of entries) {
+    if (!f.toLowerCase().endsWith('.json') || f.startsWith('_')) continue;
+    const dest = path.join(ROOT, f);
+    if (fs.existsSync(dest)) continue;
+    try { fs.copyFileSync(path.join(SEED_DIR, f), dest); } catch { /* seed is optional */ }
+  }
 }
 
 function slugify(name) {

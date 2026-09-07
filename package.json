@@ -5,12 +5,58 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "probe": "node tools/probe.js"
+    "probe": "node tools/probe.js",
+    "test": "node tools/test-multimonitor.js",
+    "icon": "node tools/make-icon.js",
+    "build": "npm run icon && electron-builder --win",
+    "rebuild-app": "node tools/rebuild.js"
   },
   "author": "danad",
   "license": "MIT",
+  "build": {
+    "appId": "com.danad.setup-launcher",
+    "productName": "Setup Launcher",
+    "directories": {
+      "output": "build",
+      "buildResources": "assets"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "renderer/**/*",
+      "setups/*.json",
+      "assets/icon.png",
+      "!setups/_*.json"
+    ],
+    "asarUnpack": [
+      "**/node_modules/koffi/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png",
+      "artifactName": "Setup-Launcher-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Setup Launcher",
+      "deleteAppDataOnUninstall": false
+    }
+  },
   "devDependencies": {
-    "electron": "^33.2.0"
+    "electron": "^33.2.0",
+    "electron-builder": "^26.15.3"
   },
   "dependencies": {
     "koffi": "^2.9.0"

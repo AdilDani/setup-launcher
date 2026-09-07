@@ -19,21 +19,50 @@ const STARTUP_DIR = path.join(
 const DESKTOP_DIR = path.join(os.homedir(), 'Desktop');
 const STARTUP_LNK = path.join(STARTUP_DIR, 'Setup Launcher.lnk');
 
+const APP_EXE_NAME = 'Setup Launcher.exe';
+
 /**
- * How to invoke this app from outside it. In development that means running
- * Electron against the project folder; once packaged it is just the exe.
+ * The installed build, if there is one. Shortcuts should prefer it even when
+ * created from a development run: it keeps working when the project folder is
+ * moved, cleaned or rebuilt, which a path into node_modules does not.
+ */
+function installedExePath() {
+  const local = ENV['LOCALAPPDATA'] || path.join(os.homedir(), 'AppData\\Local');
+  const programs = path.join(local, 'Programs');
+  const direct = [
+    path.join(programs, 'setup-launcher', APP_EXE_NAME),
+    path.join(programs, 'Setup Launcher', APP_EXE_NAME),
+  ];
+  for (const p of direct) if (fs.existsSync(p)) return p;
+
+  let dirs = [];
+  try { dirs = fs.readdirSync(programs); } catch { return null; }
+  for (const d of dirs) {
+    const p = path.join(programs, d, APP_EXE_NAME);
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+/**
+ * How to invoke this app from outside it: the packaged exe when there is one,
+ * otherwise Electron run against the project folder.
  */
 function launchCommand(extraArgs = []) {
   const electronApp = tryRequireElectronApp();
-  const packaged = electronApp ? electronApp.isPackaged : false;
+  const packaged = !!(electronApp && electronApp.isPackaged);
   const appDir = path.join(__dirname, '..');
 
   if (packaged) {
     return { target: process.execPath, args: extraArgs, cwd: path.dirname(process.execPath) };
   }
-  const electronExe = process.defaultApp || !electronApp
-    ? path.join(appDir, 'node_modules', 'electron', 'dist', 'electron.exe')
-    : process.execPath;
+
+  const installed = installedExePath();
+  if (installed) {
+    return { target: installed, args: extraArgs, cwd: path.dirname(installed) };
+  }
+
+  const electronExe = path.join(appDir, 'node_modules', 'electron', 'dist', 'electron.exe');
   return { target: electronExe, args: [appDir, ...extraArgs], cwd: appDir };
 }
 
@@ -131,7 +160,7 @@ function desktopShortcutExists(displayName) {
 }
 
 module.exports = {
-  STARTUP_DIR, STARTUP_LNK, DESKTOP_DIR,
+  STARTUP_DIR, STARTUP_LNK, DESKTOP_DIR, installedExePath,
   setStartupSetup, startupShortcutExists,
   createDesktopShortcut, removeDesktopShortcut, desktopShortcutExists, desktopShortcutPath,
   launchCommand,

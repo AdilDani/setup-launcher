@@ -4,14 +4,19 @@ Define desktop setups — which apps open, where their windows go, which tabs
 load, which commands run — and apply one with a double-click or at login.
 
 ```
-npm start
+npm install
+npm run rebuild-app
 ```
+
+That builds and installs the app, putting **Setup Launcher** on your desktop
+and in the Start menu. After that it is an ordinary Windows app: no terminal,
+no Node needed to run it.
 
 ## How it works
 
-A setup is a plain JSON file in `setups/`. The app is a pure executor: it reads
-the file and applies it. There is no model call at runtime, so applying a setup
-is instant, offline and identical every time.
+A setup is a plain JSON file. The app is a pure executor: it reads the file and
+applies it. There is no model call at runtime, so applying a setup is instant,
+offline and identical every time.
 
 Two ways to create one:
 
@@ -36,7 +41,7 @@ in-place with validation on save, or open it in your editor of choice.
   with an optional delay so the desktop can settle first. Only one setup can
   hold this at a time.
 
-Both use the same headless path: `electron . --run <setup-id>`.
+Both use the same headless path: `"Setup Launcher.exe" --run <setup-id>`.
 
 ## What a step can do
 
@@ -73,6 +78,32 @@ The **Displays** tab shows every monitor's key, lets you rename them to
 something memorable, and lists monitors Windows remembers but that are
 unplugged — so you can write the docked setup while undocked.
 
+## Installing and rebuilding
+
+`npm run rebuild-app` (or double-click `bin\rebuild.cmd`) any time you change
+the source: it closes the running copy, rebuilds, and installs over the
+previous version in place. The desktop shortcut keeps working because the
+install path never changes.
+
+`npm start` still runs straight from source when you want a dev loop without
+reinstalling. `npm run rebuild-app -- --no-install` builds the installer only.
+
+### Where things live
+
+| | |
+| --- | --- |
+| Installed app | `%LOCALAPPDATA%\Programs\setup-launcher\Setup Launcher.exe` |
+| Your setups | `%APPDATA%\setup-launcher\setups` |
+| Build output | `build/` (git-ignored) |
+
+Setups live **outside** the install directory on purpose, so rebuilding,
+reinstalling or uninstalling never touches them. The bundled example is copied
+in on first run only. Override the location with `SETUP_LAUNCHER_DIR`; the app
+shows the active path in its footer and embeds it in the "copy request for
+Claude Code" text.
+
+Uninstall via Windows Settings → Apps. Your setups are left in place.
+
 ## Layout
 
 ```
@@ -87,11 +118,12 @@ src/capture.js   current desktop -> a setup plan
 src/setups.js    file storage and validation
 src/shortcuts.js Startup-folder and desktop .lnk plumbing
 renderer/        the UI
+tools/rebuild.js build + install over the existing version
 tools/probe.js   CLI: inspect windows, resolve an app, dry-run a plan
-setups/          your setups (one JSON file each)
+setups/          examples seeded into the real setups folder on first run
 ```
 
-Run `node tools/test-multimonitor.js` for the placement and requirement tests.
+`npm test` runs the placement and monitor-requirement tests.
 
 ## Notes
 
@@ -104,11 +136,5 @@ Captured browser steps come back with an empty `tabs` list — the open URLs
 cannot be read from outside the browser. Fill them in, and the step will
 recreate that window properly.
 
-`setups/` can be moved by setting `SETUP_LAUNCHER_DIR`.
-
-## Packaging
-
-Not packaged yet — it runs from source via `npm start`, and shortcuts point at
-the local Electron binary. To ship it as a standalone `.exe`, add
-`electron-builder`; `src/shortcuts.js` already switches to `process.execPath`
-when `app.isPackaged` is true, so shortcuts keep working.
+The app is unsigned, so Windows SmartScreen may warn on first install
+("More info" → "Run anyway"). Signing it would need a code-signing certificate.
