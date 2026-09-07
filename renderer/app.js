@@ -247,17 +247,6 @@ function renderDetail() {
     const off = step.enabled === false;
     const li = el('li', `step${off ? ' is-off' : ''}`);
 
-    // Muting a step keeps it in the file; it is skipped, not deleted.
-    const sw = el('label', 'switch switch-sm');
-    sw.title = off ? 'Disabled — click to include in runs' : 'Enabled — click to skip';
-    const cb = el('input');
-    cb.type = 'checkbox';
-    cb.checked = !off;
-    cb.addEventListener('change', () => toggleStep(i, cb.checked));
-    sw.appendChild(cb);
-    sw.appendChild(el('span', 'slider'));
-    li.appendChild(sw);
-
     li.appendChild(el('div', 'step-num', String(i + 1)));
 
     const main = el('div', 'step-main');
@@ -273,6 +262,19 @@ function renderDetail() {
 
     const place = describePlace(step.place || (step.state ? { state: step.state } : null));
     if (place) li.appendChild(el('div', 'step-place', place));
+
+    // Muting a step keeps it in the file; it is skipped, not deleted. Sits last
+    // so it reads as the row's control, the way toggles usually do.
+    const sw = el('label', 'switch switch-sm');
+    sw.title = off ? 'Disabled — click to include in runs' : 'Enabled — click to skip';
+    const cb = el('input');
+    cb.type = 'checkbox';
+    cb.checked = !off;
+    cb.addEventListener('change', () => toggleStep(i, cb.checked));
+    sw.appendChild(cb);
+    sw.appendChild(el('span', 'slider'));
+    li.appendChild(sw);
+
     ol.appendChild(li);
   });
 

@@ -225,10 +225,17 @@ select {
 .step.is-off { opacity: .45; }
 .step.is-off .step-title { text-decoration: line-through; text-decoration-thickness: 1px; }
 
-/* compact switch used on each step row */
-.switch-sm { width: 30px; height: 17px; margin-top: 2px; }
+/* compact switch, last in the row and centred against however tall it is */
+.switch-sm {
+  width: 30px; height: 17px;
+  align-self: center;
+  margin-left: 4px;
+}
 .switch-sm .slider::before { height: 11px; width: 11px; left: 3px; top: 3px; }
 .switch-sm input:checked + .slider::before { transform: translateX(13px); }
+
+/* The number stays pinned to the first line; the place badge centres with it. */
+.step-place { align-self: center; }
 
 .step-num {
   flex: 0 0 22px; height: 22px; border-radius: 5px;
