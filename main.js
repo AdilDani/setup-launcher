@@ -119,9 +119,9 @@ function handle(channel, fn) {
 }
 
 function registerIpc() {
-  handle('setups:list', () => {
+  handle('setups:list', async () => {
     const cfg = config.read();
-    const attached = displays.listDisplays({ refresh: true, nameOverrides: cfg.displayNames || {} });
+    const attached = await displays.listDisplaysAsync({ refresh: true, nameOverrides: cfg.displayNames || {} });
     const list = setups.listSetups().map((s) => {
       const status = displays.checkRequirements(s.requires, attached);
       return {
@@ -176,23 +176,24 @@ function registerIpc() {
     return result;
   });
 
-  handle('capture:windows', () => {
+  handle('capture:windows', async () => {
     const cfg = config.read();
     return {
-      windows: capture.listCapturable({ nameOverrides: cfg.displayNames || {} }),
-      displays: displays.listDisplays({ refresh: true, nameOverrides: cfg.displayNames || {} }),
+      windows: await capture.listCapturable({ nameOverrides: cfg.displayNames || {} }),
+      displays: await displays.listDisplaysAsync({ refresh: true, nameOverrides: cfg.displayNames || {} }),
     };
   });
-  handle('capture:create', (opts) => {
+  handle('capture:create', async (opts) => {
     const cfg = config.read();
-    const doc = capture.captureSetup({ ...opts, nameOverrides: cfg.displayNames || {} });
+    const doc = await capture.captureSetup({ ...opts, nameOverrides: cfg.displayNames || {} });
     const id = setups.createSetup(doc);
     return { id, doc };
   });
 
-  handle('displays:list', () => {
+  handle('displays:list', async () => {
     const cfg = config.read();
-    return displays.listDisplays({ refresh: true, nameOverrides: cfg.displayNames || {} });
+    // Explicit user action, so re-read the hardware names too.
+    return displays.listDisplaysAsync({ refreshDetails: true, nameOverrides: cfg.displayNames || {} });
   });
   handle('displays:known', () => {
     const cfg = config.read();
@@ -204,7 +205,7 @@ function registerIpc() {
     if (name && name.trim()) names[key] = name.trim();
     else delete names[key];
     config.write({ displayNames: names });
-    return displays.listDisplays({ refresh: true, nameOverrides: names });
+    return displays.listDisplaysAsync({ refresh: true, nameOverrides: names });
   });
   handle('setups:setRequires', (id, requires) => {
     const doc = setups.readSetup(id);

@@ -11,8 +11,11 @@
  * Setups reference monitors by that key, and can require specific monitors to
  * be attached before they will run at all.
  */
-const { execFileSync } = require('child_process');
+const { execFileSync, execFile } = require('child_process');
+const { promisify } = require('util');
 const win32 = require('./win32');
+
+const execFileAsync = promisify(execFile);
 
 /** PNP vendor ids worth spelling out; anything else falls back to the raw id. */
 const VENDORS = {
@@ -55,16 +58,18 @@ function vendorOf(hardwareId) {
 
 let detailCache = null;
 
+const PS_ARGS = ['-NoProfile', '-NonInteractive', '-Command'];
+const PS_OPTS = { encoding: 'utf8', timeout: 25000, windowsHide: true };
+
 /**
  * Friendly names and serials, keyed by PnP instance id. Windows exposes these
- * only through WMI/PnP, and the call is slow enough to be worth caching.
+ * only through WMI/PnP, and the call costs ~2s — hence the cache, and hence
+ * the async variant used by everything running inside Electron.
  */
-function readDisplayDetails() {
-  if (detailCache) return detailCache;
-  // Note the `-gt 0` filters and the null guards: in PowerShell 5.1 piping a
-  // $null property still yields one iteration, which would otherwise decode
-  // into a lone NUL character and masquerade as a real name.
-  const script = `
+// Note the `-gt 0` filters and the null guards: in PowerShell 5.1 piping a
+// $null property still yields one iteration, which would otherwise decode
+// into a lone NUL character and masquerade as a real name.
+const DETAILS_SCRIPT = `
 $out = @{}
 function Decode($arr) {
   if (-not $arr) { return '' }
@@ -83,19 +88,44 @@ foreach ($m in (Get-CimInstance -Namespace root\\wmi -ClassName WmiMonitorID -Er
 }
 $out | ConvertTo-Json -Compress -Depth 4`;
 
+function parseDetails(raw) {
   try {
-    const raw = execFileSync('powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', script],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 25000 });
-    detailCache = JSON.parse(raw) || {};
+    return JSON.parse(raw) || {};
   } catch {
-    detailCache = {};   // names are cosmetic; identity still works without them
+    return {};   // names are cosmetic; identity still works without them
+  }
+}
+
+/** Blocking read — for the CLI tools and tests, never inside Electron. */
+function readDisplayDetails() {
+  if (detailCache) return detailCache;
+  try {
+    detailCache = parseDetails(execFileSync('powershell.exe', [...PS_ARGS, DETAILS_SCRIPT],
+      { ...PS_OPTS, stdio: ['ignore', 'pipe', 'ignore'] }));
+  } catch {
+    detailCache = {};
   }
   return detailCache;
 }
 
-function invalidate() {
-  detailCache = null;
+async function readDisplayDetailsAsync() {
+  if (detailCache) return detailCache;
+  try {
+    const { stdout } = await execFileAsync('powershell.exe', [...PS_ARGS, DETAILS_SCRIPT], PS_OPTS);
+    detailCache = parseDetails(stdout);
+  } catch {
+    detailCache = {};
+  }
+  return detailCache;
+}
+
+/**
+ * Monitor geometry is a handful of cheap Win32 calls, so it is refreshed
+ * freely. The names behind `detailCache` cost a PowerShell round trip and only
+ * change when hardware does, so they are dropped only when explicitly asked.
+ */
+function invalidate({ details = false } = {}) {
+  if (details) detailCache = null;
   win32.invalidateMonitors();
 }
 
@@ -127,12 +157,20 @@ function friendlyName(parsed, details, isInternal) {
  * Every attached monitor, with a stable `key`, geometry and a display name.
  * `nameOverrides` maps key -> user-chosen label (stored in config).
  */
-function listDisplays({ refresh = false, nameOverrides = {} } = {}) {
-  if (refresh) invalidate();
+function listDisplays({ refresh = false, refreshDetails = false, nameOverrides = {} } = {}) {
+  if (refresh || refreshDetails) invalidate({ details: refreshDetails });
+  return assembleDisplays(readDisplayDetails(), { refresh, nameOverrides });
+}
 
+/** Same as listDisplays, without blocking the process on PowerShell. */
+async function listDisplaysAsync({ refresh = false, refreshDetails = false, nameOverrides = {} } = {}) {
+  if (refresh || refreshDetails) invalidate({ details: refreshDetails });
+  return assembleDisplays(await readDisplayDetailsAsync(), { refresh, nameOverrides });
+}
+
+function assembleDisplays(details, { refresh = false, nameOverrides = {} } = {}) {
   const monitors = win32.listMonitors({ refresh });
   const devices = win32.listDisplayDevices();
-  const details = readDisplayDetails();
 
   const byDevice = new Map(devices.map((d) => [d.device.toUpperCase(), d]));
 
@@ -190,8 +228,8 @@ function listDisplays({ refresh = false, nameOverrides = {} } = {}) {
  * can be given a requirement for a screen that is currently unplugged (the
  * usual case: writing the docked setup while undocked).
  */
-function listKnownDisplays({ nameOverrides = {} } = {}) {
-  const attached = listDisplays({ nameOverrides });
+async function listKnownDisplays({ nameOverrides = {} } = {}) {
+  const attached = await listDisplaysAsync({ nameOverrides });
   const attachedByInstance = new Map(attached.map((d) => [d.instanceId, d]));
   const rows = attached.map((d) => ({ ...d, attached: true }));
 
@@ -321,6 +359,6 @@ function describeRequirements(requires) {
 }
 
 module.exports = {
-  listDisplays, listKnownDisplays, resolveMonitorSpec, checkRequirements, describeRequirements,
+  listDisplays, listDisplaysAsync, listKnownDisplays, resolveMonitorSpec, checkRequirements, describeRequirements,
   parseMonitorDeviceId, invalidate, monitorLabel, VENDORS,
 };

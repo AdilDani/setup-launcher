@@ -21,6 +21,11 @@
         <button id="btn-capture" class="btn">Capture layout</button>
       </div>
 
+      <div id="busy" class="busy hidden" role="status" aria-live="polite">
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="busy-text">Working…</span>
+      </div>
+
       <ul id="setup-list" class="setup-list"></ul>
 
       <footer class="sidebar-foot">
@@ -227,6 +232,10 @@
         <span>Also require exactly this many monitors to be connected</span>
       </label>
       <div class="modal-actions">
+        <span id="capture-busy" class="busy inline hidden" role="status" aria-live="polite">
+          <span class="spinner" aria-hidden="true"></span>
+          <span>Capturing…</span>
+        </span>
         <button id="capture-cancel" class="btn">Cancel</button>
         <button id="capture-save" class="btn btn-primary">Create setup</button>
       </div>

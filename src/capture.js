@@ -8,7 +8,10 @@
  * in the right directory, rather than just launching a bare app.
  */
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFile } = require('child_process');
+const { promisify } = require('util');
+
+const execFileAsync = promisify(execFile);
 const win32 = require('./win32');
 const layout = require('./layout');
 const displaysMod = require('./displays');
@@ -32,12 +35,18 @@ const BROWSER_PROCESSES = new Set(['chrome.exe', 'msedge.exe', 'firefox.exe', 'b
 /** Hosts UWP apps; the window's own title is the only usable identity. */
 const UWP_HOST = 'applicationframehost.exe';
 
-function readCommandLines() {
+/**
+ * Async on purpose: this is a ~3s WMI query, and it runs in the Electron main
+ * process. Doing it synchronously stops the main process servicing window
+ * messages, which freezes the whole UI rather than merely delaying it.
+ */
+async function readCommandLines() {
   try {
-    const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      'Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress'],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 25000, maxBuffer: 32 * 1024 * 1024 });
-    const rows = JSON.parse(out);
+    const { stdout } = await execFileAsync('powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command',
+       'Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress'],
+      { encoding: 'utf8', timeout: 25000, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+    const rows = JSON.parse(stdout);
     const map = new Map();
     for (const r of (Array.isArray(rows) ? rows : [rows])) {
       if (r && r.ProcessId && r.CommandLine) map.set(r.ProcessId, r.CommandLine);
@@ -166,8 +175,8 @@ function stepForWindow(win, cmdlines, monitors) {
  *   only      array of window ids to include; everything else is skipped
  * @returns {{name, createdFrom, capturedAt, monitors, steps}}
  */
-function captureSetup(opts = {}) {
-  const monitors = displaysMod.listDisplays({ refresh: true, nameOverrides: opts.nameOverrides || {} });
+async function captureSetup(opts = {}) {
+  const monitors = await displaysMod.listDisplaysAsync({ refresh: true, nameOverrides: opts.nameOverrides || {} });
   const exclude = new Set((opts.exclude || []).map((s) => s.toLowerCase()));
   const only = opts.only ? new Set(opts.only) : null;
 
@@ -177,7 +186,7 @@ function captureSetup(opts = {}) {
     .filter((w) => !exclude.has(String(w.process || '').toLowerCase()))
     .filter((w) => (only ? only.has(w.id) : true));
 
-  const cmdlines = readCommandLines();
+  const cmdlines = await readCommandLines();
 
   // Back-to-front, so the window that was on top ends up focused at the end.
   const steps = windows.slice().reverse().map((w) => stepForWindow(w, cmdlines, monitors));
@@ -214,8 +223,8 @@ function captureSetup(opts = {}) {
 }
 
 /** Window list for the capture picker, with the alias each one would use. */
-function listCapturable({ nameOverrides = {} } = {}) {
-  const monitors = displaysMod.listDisplays({ refresh: true, nameOverrides });
+async function listCapturable({ nameOverrides = {} } = {}) {
+  const monitors = await displaysMod.listDisplaysAsync({ refresh: true, nameOverrides });
   return win32.listWindows().filter((w) => w.pid !== process.pid).map((w) => {
     const mon = monitors[w.monitorIndex] || monitors[0];
     return {

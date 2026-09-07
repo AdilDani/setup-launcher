@@ -50,6 +50,39 @@ async function guard(fn, okMessage) {
   }
 }
 
+/* ---------------------------------------------------------------- busy UI */
+
+// Anything that reaches for PowerShell (capture, display details) takes
+// seconds. Disable the actions that would queue more of that work, and say
+// what is happening instead of looking hung.
+const BUSY_DISABLES = ['#btn-capture', '#btn-new-prompt', '#btn-refresh', '#btn-run'];
+
+function setBusy(message) {
+  $('#busy-text').textContent = message;
+  $('#busy').classList.remove('hidden');
+  BUSY_DISABLES.forEach((sel) => { const el = $(sel); if (el) el.disabled = true; });
+}
+
+function clearBusy() {
+  $('#busy').classList.add('hidden');
+  BUSY_DISABLES.forEach((sel) => { const el = $(sel); if (el) el.disabled = false; });
+  // The run button has its own rules: no steps, or unmet monitor requirements.
+  const meta = currentMeta();
+  const steps = (state.current && state.current.steps) || [];
+  const run = $('#btn-run');
+  if (run) run.disabled = steps.length === 0 || meta.requirementOk === false;
+}
+
+/** Run an async task with the busy indicator up, releasing it either way. */
+async function withBusy(message, fn) {
+  setBusy(message);
+  try {
+    return await fn();
+  } finally {
+    clearBusy();
+  }
+}
+
 /** Human-readable summary of a `place` value. */
 function describePlace(place) {
   if (!place) return '';
@@ -596,7 +629,8 @@ $('#prompt-save').addEventListener('click', async () => {
 let captureRows = [];
 
 $('#btn-capture').addEventListener('click', async () => {
-  const payload = await guard(() => window.api.captureWindows());
+  const payload = await withBusy('Reading open windows…',
+    () => guard(() => window.api.captureWindows()));
   captureRows = payload.windows;
   const monitors = payload.displays || [];
   $('#capture-name').value = '';
@@ -658,13 +692,29 @@ $('#capture-save').addEventListener('click', async () => {
     .map((c) => c.dataset.id);
   if (!only.length) { toast('Pick at least one window.', true); return; }
 
-  const { id } = await guard(
-    () => window.api.captureCreate({
-      name,
-      only,
-      requireExactCount: $('#capture-require-count').checked,
-    }),
-    'Setup captured');
+  // Reading every process's command line is the slow part; keep the modal open
+  // with its own spinner so the click clearly registered.
+  $('#capture-busy').classList.remove('hidden');
+  $('#capture-save').disabled = true;
+  $('#capture-cancel').disabled = true;
+
+  let id;
+  try {
+    ({ id } = await withBusy('Capturing…', () => guard(
+      () => window.api.captureCreate({
+        name,
+        only,
+        requireExactCount: $('#capture-require-count').checked,
+      }),
+      'Setup captured')));
+  } catch {
+    return;   // guard already reported it
+  } finally {
+    $('#capture-busy').classList.add('hidden');
+    $('#capture-save').disabled = false;
+    $('#capture-cancel').disabled = false;
+  }
+
   $('#modal-capture').classList.add('hidden');
   await refresh();
   await select(id);
@@ -700,15 +750,20 @@ async function refresh({ keepSelection = false } = {}) {
 }
 
 (async function boot() {
-  // Monitors Windows remembers but that are unplugged, so a docked setup can be
-  // given its requirements while undocked.
-  try {
-    const known = await window.api.knownDisplays();
-    state.knownDisplayKeys = known.map((d) => d.key);
-    state.knownDisplayNames = Object.fromEntries(known.map((d) => [d.key, d.name]));
-  } catch {
-    state.knownDisplayKeys = [];
-    state.knownDisplayNames = {};
-  }
-  await refresh();
+  // The first display read has to ask Windows about the monitor hardware, which
+  // takes a couple of seconds; it is cached from then on.
+  await withBusy('Reading displays…', async () => {
+    await refresh();
+
+    // Monitors Windows remembers but that are unplugged, so a docked setup can
+    // be given its requirements while undocked.
+    try {
+      const known = await window.api.knownDisplays();
+      state.knownDisplayKeys = known.map((d) => d.key);
+      state.knownDisplayNames = Object.fromEntries(known.map((d) => [d.key, d.name]));
+    } catch {
+      state.knownDisplayKeys = [];
+      state.knownDisplayNames = {};
+    }
+  });
 })();

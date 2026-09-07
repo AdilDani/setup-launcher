@@ -314,7 +314,7 @@ const HANDLERS = {
  * @returns {Promise<{ok:boolean, errors:Array}>}
  */
 async function runSetup(setup, onEvent = () => {}, opts = {}) {
-  const monitors = displays.listDisplays({ refresh: true, nameOverrides: opts.nameOverrides || {} });
+  const monitors = await displays.listDisplaysAsync({ refresh: true, nameOverrides: opts.nameOverrides || {} });
   const steps = setup.steps || [];
   const errors = [];
 
