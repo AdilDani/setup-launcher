@@ -9,6 +9,7 @@ const path = require('path');
 const win32 = require('./win32');
 const layout = require('./layout');
 const displays = require('./displays');
+const virtualDesktops = require('./desktops');
 const { resolveApp } = require('./apps');
 
 const DEFAULT_WAIT_MS = 15000;
@@ -52,11 +53,14 @@ function findWindows(spec) {
  * Wait for a window satisfying `spec` that was not in `before`.
  * Returns the window description, or null on timeout.
  */
-async function waitForNewWindow(spec, before, timeoutMs) {
+async function waitForNewWindow(spec, before, timeoutMs, token) {
   const deadline = Date.now() + timeoutMs;
   const seen = new Set(before);
   let lastSeen = null;
   while (Date.now() < deadline) {
+    // The wait for a slow app is where a run spends most of its time, so this
+    // is the one place cancelling has to be responsive.
+    if (token && token.cancelled) return null;
     const candidates = win32.listWindows().filter((w) => !seen.has(w.id) && windowMatches(w, spec));
     if (candidates.length) {
       lastSeen = candidates[0];
@@ -85,8 +89,28 @@ function spawnDetached(cmd, args, opts = {}) {
   return child;
 }
 
+/**
+ * Launch elevated, via the shell's runas verb so Windows raises the UAC prompt.
+ *
+ * Note that an elevated window cannot then be positioned unless Setup Launcher
+ * is itself elevated — see isElevationBlocked. The step still runs; placement is
+ * what degrades, and applyPlacement explains why when it does.
+ */
+function spawnElevated(target, args, opts = {}) {
+  const list = args.length
+    ? ` -ArgumentList ${args.map((a) => `'${String(a).replace(/'/g, "''")}'`).join(',')}`
+    : '';
+  const cwd = opts.cwd ? ` -WorkingDirectory '${String(opts.cwd).replace(/'/g, "''")}'` : '';
+  const ps = `Start-Process -FilePath '${String(target).replace(/'/g, "''")}' -Verb RunAs${list}${cwd}`;
+  return spawnDetached('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps],
+    { ...opts, hidden: true });
+}
+
 /** Start whatever `resolveApp` gave us, whichever form it took. */
 function launchResolved(resolved, args, opts) {
+  if (opts.admin && resolved.kind === 'exe') {
+    return spawnElevated(resolved.target, [...resolved.extraArgs, ...args], opts);
+  }
   switch (resolved.kind) {
     case 'exe':
       return spawnDetached(resolved.target, [...resolved.extraArgs, ...args], opts);
@@ -132,7 +156,14 @@ function applyPlacement(win, step, monitors, log) {
   if (box) {
     const ok = win32.moveWindow(handle, box, { activate: !!step.focus });
     log(ok ? 'place' : 'warn',
-      ok ? `positioned at ${box.x},${box.y} ${box.w}x${box.h}` : 'SetWindowPos was refused');
+      ok ? `positioned at ${box.x},${box.y} ${box.w}x${box.h}`
+        // A refusal is nearly always the integrity-level boundary rather than a
+        // bad rectangle, and saying so is the difference between a dead end and
+        // something the user can act on.
+        : win32.isElevationBlocked(handle)
+          ? `Windows will not let us move "${trim(win.title)}" — it runs as administrator `
+            + 'and Setup Launcher does not. Run Setup Launcher as administrator to place this window.'
+          : 'SetWindowPos was refused');
     // Some apps (Electron ones especially) re-apply their own saved geometry
     // just after showing; a second nudge makes placement stick.
     setTimeout(() => { try { win32.moveWindow(handle, box, { activate: false }); } catch {} }, 400);
@@ -176,14 +207,14 @@ async function runLaunchStep(step, ctx) {
 
   log('launch', `${appName} (${resolved.source}) ${args.length ? args.join(' ') : ''}`.trim());
   try {
-    launchResolved(resolved, args, { cwd: step.cwd, hidden: step.hidden, env: step.env });
+    launchResolved(resolved, args, { cwd: step.cwd, hidden: step.hidden, env: step.env, admin: step.admin });
   } catch (err) {
     throw new Error(`could not start ${appName}: ${err.message}`);
   }
 
   if (step.place || step.state || step.focus) {
     const waitMs = step.waitMs || DEFAULT_WAIT_MS;
-    const win = await waitForNewWindow(matchSpec, before, waitMs);
+    const win = await waitForNewWindow(matchSpec, before, waitMs, ctx.token);
     if (!win) {
       // Falling back to any matching window covers apps that reuse an existing
       // process (VS Code, browsers) and so never create a "new" one.
@@ -220,7 +251,7 @@ async function runOpenStep(step, ctx) {
   }
 
   if (step.place || step.state) {
-    const win = await waitForNewWindow(step.match || {}, before, step.waitMs || DEFAULT_WAIT_MS);
+    const win = await waitForNewWindow(step.match || {}, before, step.waitMs || DEFAULT_WAIT_MS, ctx.token);
     if (win) {
       log('ok', `window "${trim(win.title)}"`);
       applyPlacement(win, step, monitors, log);
@@ -293,10 +324,43 @@ const trim = (s, n = 48) => {
 
 /* --------------------------------------------------------------- the run */
 
+/**
+ * Move to a virtual desktop, so the steps that follow land there.
+ *
+ * This is the whole of the app's virtual desktop story, and it is deliberately
+ * small: a window opens on whichever desktop is active, so switching before
+ * launching puts it in the right place with no need to move it afterwards —
+ * which Windows would refuse to do anyway.
+ */
+async function switchToDesktop(index, log) {
+  if (index == null) return true;
+  if (!virtualDesktops.isAvailable()) {
+    log('warn', 'virtual desktops unavailable; running everything on the current desktop');
+    return false;
+  }
+  if (virtualDesktops.currentDesktopIndex() === index) return true;
+
+  const res = await virtualDesktops.ensureDesktop(index);
+  if (res.ok) {
+    log('desktop', `on desktop ${index + 1} of ${res.count}`
+      + (res.created ? ` (created ${res.created})` : ''));
+  } else {
+    log('warn', `could not reach desktop ${index + 1}; continuing on desktop ${res.index + 1}`);
+  }
+  return res.ok;
+}
+
+async function runDesktopStep(step, ctx) {
+  const index = step.desktop != null ? step.desktop : step.index;
+  if (index == null) throw new Error('desktop step needs a "desktop" index');
+  await switchToDesktop(index, ctx.log);
+}
+
 const HANDLERS = {
   launch: runLaunchStep,
   browser: runLaunchStep,
   app: runLaunchStep,
+  desktop: runDesktopStep,
   open: runOpenStep,
   run: runCommandStep,
   command: runCommandStep,
@@ -331,6 +395,14 @@ async function runSetup(setup, onEvent = () => {}, opts = {}) {
     return { ok: false, blocked: true, requirements, errors: requirements.problems.map((message) => ({ message })) };
   }
 
+  // Cancellation is a plain mutable flag rather than an AbortSignal: the caller
+  // owns it, can set it from an IPC handler at any time, and every check is a
+  // synchronous read with no listener bookkeeping.
+  const token = opts.token || { cancelled: false };
+
+  // Where the user was before we started moving them around.
+  const startDesktop = virtualDesktops.isAvailable() ? virtualDesktops.currentDesktopIndex() : -1;
+
   const active = steps.filter((s) => s.enabled !== false).length;
   onEvent({
     phase: 'start',
@@ -344,6 +416,19 @@ async function runSetup(setup, onEvent = () => {}, opts = {}) {
     const step = steps[i];
     const label = step.label || step.app || step.browser || step.target || step.command || step.type;
     const log = (level, message) => onEvent({ phase: 'step', index: i, step, level, message, label });
+
+    // Cancelling stops the steps that have not started. What already launched
+    // stays — killing the user's apps because they changed their mind would be
+    // a far worse surprise than leaving them open.
+    if (token.cancelled) {
+      onEvent({
+        phase: 'cancelled',
+        level: 'warn',
+        message: `Cancelled — ${steps.length - i} step(s) not run`,
+        index: i,
+      });
+      break;
+    }
 
     // A step switched off in the UI stays in the file — it is muted, not lost.
     if (step.enabled === false) {
@@ -364,7 +449,10 @@ async function runSetup(setup, onEvent = () => {}, opts = {}) {
 
     onEvent({ phase: 'step-start', index: i, step, label, message: `${i + 1}/${steps.length} ${label}` });
     try {
-      const ctx = { log, monitors, setup };
+      const ctx = { log, monitors, setup, token };
+      // Any step may name a desktop; getting there first is what makes the
+      // window land there, so it happens before the handler runs.
+      if (step.type !== 'desktop') await switchToDesktop(step.desktop, log);
       await handler(step, ctx);
       if (step.after) await sleep(step.after);
     } catch (err) {
@@ -373,13 +461,26 @@ async function runSetup(setup, onEvent = () => {}, opts = {}) {
     }
   }
 
+  // A setup that spans desktops leaves the user wherever the last step ran,
+  // which is rarely where they want to be. Land them back where they started
+  // unless the setup says otherwise: "stay" to stop wherever it ends up, or an
+  // index to finish on a chosen desktop.
+  if (startDesktop >= 0 && setup.finishOnDesktop !== 'stay') {
+    const target = typeof setup.finishOnDesktop === 'number' ? setup.finishOnDesktop : startDesktop;
+    if (virtualDesktops.currentDesktopIndex() !== target) {
+      await switchToDesktop(target, (level, message) => onEvent({ phase: 'step', level, message }));
+    }
+  }
+
   onEvent({
     phase: 'done',
-    level: errors.length ? 'warn' : 'ok',
-    message: errors.length ? `Finished with ${errors.length} problem(s)` : 'Finished',
+    level: token.cancelled ? 'warn' : errors.length ? 'warn' : 'ok',
+    message: token.cancelled ? 'Cancelled'
+      : errors.length ? `Finished with ${errors.length} problem(s)` : 'Finished',
     errors,
+    cancelled: token.cancelled,
   });
-  return { ok: errors.length === 0, blocked: false, errors };
+  return { ok: errors.length === 0 && !token.cancelled, blocked: false, cancelled: token.cancelled, errors };
 }
 
 module.exports = { runSetup, findWindows, windowMatches, waitForNewWindow };

@@ -6,7 +6,7 @@
   "scripts": {
     "start": "electron .",
     "probe": "node tools/probe.js",
-    "test": "node tools/test-multimonitor.js",
+    "test": "node tools/test-multimonitor.js && node tools/test-tabs.js",
     "icon": "node tools/make-icon.js",
     "build": "npm run icon && electron-builder --win",
     "rebuild-app": "node tools/rebuild.js"

@@ -39,8 +39,11 @@ const SEED_DIR = path.join(__dirname, '..', 'setups');
 
 const KNOWN_TYPES = new Set([
   'launch', 'browser', 'app', 'open', 'run', 'command',
-  'close', 'move', 'position', 'focus', 'delay', 'wait',
+  'close', 'move', 'position', 'focus', 'delay', 'wait', 'desktop',
 ]);
+
+/** One previous version of each setup, so a re-capture can be undone. */
+const BACKUP_DIR = path.join(ROOT, '_backups');
 
 function ensureDir() {
   const existed = fs.existsSync(ROOT);
@@ -101,6 +104,8 @@ function listSetups() {
         prompt: doc.prompt || '',
         requires: doc.requires || null,
         displays: doc.displays || null,
+        hotkey: doc.hotkey || null,
+        hasBackup: hasBackup(id),
         stepCount: Array.isArray(doc.steps) ? doc.steps.length : 0,
         activeStepCount: Array.isArray(doc.steps)
           ? doc.steps.filter((s) => s && s.enabled !== false).length : 0,
@@ -130,18 +135,79 @@ function readRaw(id) {
   return fs.readFileSync(fileFor(id), 'utf8');
 }
 
-function writeSetup(id, doc) {
+function backupFileFor(id) {
+  return path.join(BACKUP_DIR, `${id}.json`);
+}
+
+/**
+ * Keep the version about to be overwritten.
+ *
+ * Exactly one generation is kept, deliberately: this exists so a re-capture
+ * that turns out worse than what it replaced can be undone, not to be a
+ * history. A deeper stack would raise the question of which version to restore,
+ * which is a question the user should never have to answer.
+ */
+function snapshot(id) {
+  const current = fileFor(id);
+  if (!fs.existsSync(current)) return false;
+  try {
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    fs.copyFileSync(current, backupFileFor(id));
+    return true;
+  } catch {
+    return false;   // a failed backup must never block the save itself
+  }
+}
+
+function writeSetup(id, doc, { backup = true } = {}) {
   ensureDir();
+  if (backup) snapshot(id);
   const { id: _drop, ...body } = doc;
   fs.writeFileSync(fileFor(id), `${JSON.stringify(body, null, 2)}\n`, 'utf8');
   return id;
 }
 
-function writeRaw(id, text) {
+function writeRaw(id, text, { backup = true } = {}) {
   JSON.parse(text); // refuse to save something that will not load
   ensureDir();
+  if (backup) snapshot(id);
   fs.writeFileSync(fileFor(id), text.endsWith('\n') ? text : `${text}\n`, 'utf8');
   return id;
+}
+
+function hasBackup(id) {
+  try {
+    return fs.existsSync(backupFileFor(id));
+  } catch { return false; }
+}
+
+/** @returns {{restored:boolean, at:number|null}} */
+function backupInfo(id) {
+  try {
+    const st = fs.statSync(backupFileFor(id));
+    return { exists: true, at: st.mtimeMs };
+  } catch { return { exists: false, at: null }; }
+}
+
+/**
+ * Swap the setup with its backup. The swap is two-way on purpose — reverting
+ * stores what you had, so pressing it twice puts you back, and an accidental
+ * revert is as recoverable as the re-capture that prompted it.
+ */
+function revertSetup(id) {
+  const backup = backupFileFor(id);
+  if (!fs.existsSync(backup)) throw new Error('There is no previous version of this setup to restore.');
+  const current = fileFor(id);
+  const backupText = fs.readFileSync(backup, 'utf8');
+  const currentText = fs.existsSync(current) ? fs.readFileSync(current, 'utf8') : null;
+  fs.writeFileSync(current, backupText, 'utf8');
+  if (currentText != null) fs.writeFileSync(backup, currentText, 'utf8');
+  else fs.unlinkSync(backup);
+  return id;
+}
+
+function deleteBackup(id) {
+  try { fs.unlinkSync(backupFileFor(id)); return true; } catch { return false; }
 }
 
 function createSetup(doc) {
@@ -152,6 +218,7 @@ function createSetup(doc) {
 
 function deleteSetup(id) {
   fs.unlinkSync(fileFor(id));
+  deleteBackup(id);
 }
 
 function renameSetup(id, newName) {
@@ -182,6 +249,15 @@ function validateSetup(doc) {
   const problems = [];
   if (!doc || typeof doc !== 'object') return { ok: false, problems: ['Not an object'] };
   if (!doc.name) problems.push('Missing "name"');
+
+  if (doc.hotkey != null && (typeof doc.hotkey !== 'string' || !doc.hotkey.trim())) {
+    problems.push('"hotkey" must be a shortcut string like "Ctrl+Alt+1"');
+  }
+  if (doc.finishOnDesktop != null
+      && doc.finishOnDesktop !== 'stay'
+      && !(Number.isInteger(doc.finishOnDesktop) && doc.finishOnDesktop >= 0)) {
+    problems.push('"finishOnDesktop" must be "stay" or a desktop number from 0');
+  }
 
   if (doc.requires != null) {
     const r = doc.requires;
@@ -225,6 +301,12 @@ function validateSetup(doc) {
     if (step.enabled != null && typeof step.enabled !== 'boolean') {
       problems.push(`${at}: "enabled" must be true or false`);
     }
+    if (step.desktop != null && !(Number.isInteger(step.desktop) && step.desktop >= 0)) {
+      problems.push(`${at}: "desktop" must be a whole number from 0`);
+    }
+    if (step.type === 'desktop' && step.desktop == null && step.index == null) {
+      problems.push(`${at}: needs "desktop"`);
+    }
     if (step.tabs && !Array.isArray(step.tabs)) problems.push(`${at}: "tabs" must be an array`);
     if (step.args && !Array.isArray(step.args)) problems.push(`${at}: "args" must be an array`);
     if (step.place) {
@@ -260,7 +342,8 @@ function validateSetup(doc) {
 }
 
 module.exports = {
-  ROOT, ensureDir, listSetups, readSetup, readRaw, writeSetup, writeRaw,
+  ROOT, BACKUP_DIR, ensureDir, listSetups, readSetup, readRaw, writeSetup, writeRaw,
   createSetup, createDraftFromPrompt, deleteSetup, renameSetup,
   validateSetup, slugify, fileFor, uniqueId, KNOWN_TYPES,
+  snapshot, revertSetup, hasBackup, backupInfo, deleteBackup, backupFileFor,
 };

@@ -1,0 +1,155 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Running setup</title>
+<style>
+  :root {
+    --bg: #14161a;
+    --panel: #1b1e24;
+    --line: #282d36;
+    --text: #e6e9ef;
+    --dim: #8d97a6;
+    --ok: #4ec98a;
+    --warn: #e0b050;
+    --err: #e2656a;
+    --accent: #5b8cff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 13px/1.45 "Segoe UI", system-ui, sans-serif;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+    user-select: none;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    padding: 10px 12px 8px;
+    border-bottom: 1px solid var(--line);
+    -webkit-app-region: drag;   /* frameless: this is the only way to move it */
+    flex: 0 0 auto;
+  }
+  h1 { margin: 0; font-size: 13px; font-weight: 600; }
+  .sub { color: var(--dim); font-size: 11px; margin-top: 2px; }
+  ol { list-style: none; margin: 0; padding: 6px 0; overflow-y: auto; flex: 1 1 auto; }
+  li {
+    display: flex; gap: 8px; align-items: flex-start;
+    padding: 5px 12px; font-size: 12px;
+  }
+  li.done .label { color: var(--dim); }
+  li.active { background: var(--panel); }
+  .mark { flex: 0 0 14px; text-align: center; line-height: 1.45; }
+  .mark.pending { color: #4a515e; }
+  .mark.active  { color: var(--accent); }
+  .mark.ok      { color: var(--ok); }
+  .mark.warn    { color: var(--warn); }
+  .mark.err     { color: var(--err); }
+  .body { min-width: 0; flex: 1 1 auto; }
+  .label { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .detail {
+    display: block; color: var(--dim); font-size: 11px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  li.skip .label { color: #5a6270; text-decoration: line-through; }
+  footer {
+    padding: 8px 12px; border-top: 1px solid var(--line);
+    display: flex; align-items: center; gap: 8px; flex: 0 0 auto;
+  }
+  #status { color: var(--dim); font-size: 11px; flex: 1 1 auto; }
+  button {
+    font: inherit; padding: 4px 12px; border-radius: 5px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--panel); color: var(--text);
+    -webkit-app-region: no-drag;
+  }
+  button:hover { border-color: #3a414d; }
+  button.primary { border-color: var(--accent); }
+  button[disabled] { opacity: .5; cursor: default; }
+</style>
+
+<header>
+  <h1 id="title">Running setup</h1>
+  <div class="sub" id="subtitle">Starting…</div>
+</header>
+<ol id="steps"></ol>
+<footer>
+  <span id="status"></span>
+  <button id="cancel" class="primary">Cancel</button>
+</footer>
+
+<script>
+  const listEl = document.getElementById('steps');
+  const cancelBtn = document.getElementById('cancel');
+  const statusEl = document.getElementById('status');
+  const titleEl = document.getElementById('title');
+  const subEl = document.getElementById('subtitle');
+
+  const MARKS = { pending: '·', active: '◐', ok: '✓', warn: '!', err: '✕', skip: '–' };
+  let rows = [];
+  let finished = false;
+
+  function render(labels) {
+    listEl.innerHTML = '';
+    rows = labels.map((label, i) => {
+      const li = document.createElement('li');
+      li.innerHTML =
+        '<span class="mark pending">' + MARKS.pending + '</span>' +
+        '<span class="body"><span class="label"></span><span class="detail"></span></span>';
+      li.querySelector('.label').textContent = label;
+      listEl.appendChild(li);
+      return li;
+    });
+  }
+
+  function setState(i, state, detail) {
+    const li = rows[i];
+    if (!li) return;
+    const mark = li.querySelector('.mark');
+    mark.className = 'mark ' + state;
+    mark.textContent = MARKS[state] || MARKS.pending;
+    li.className = state === 'active' ? 'active' : state === 'skip' ? 'skip' : 'done';
+    if (detail) li.querySelector('.detail').textContent = detail;
+    if (state === 'active') li.scrollIntoView({ block: 'nearest' });
+  }
+
+  window.progress.onInit((info) => {
+    titleEl.textContent = info.name || 'Running setup';
+    subEl.textContent = info.total + ' step' + (info.total === 1 ? '' : 's');
+    render(info.labels || []);
+  });
+
+  window.progress.onEvent((e) => {
+    if (e.phase === 'start' && e.message) subEl.textContent = e.message;
+    else if (e.phase === 'step-start') setState(e.index, 'active', '');
+    else if (e.phase === 'step-skip') setState(e.index, 'skip', 'disabled');
+    else if (e.phase === 'step') {
+      const state = e.level === 'error' ? 'err' : e.level === 'warn' ? 'warn' : 'active';
+      setState(e.index, state, e.message);
+    } else if (e.phase === 'cancelled') {
+      statusEl.textContent = e.message || 'Cancelled';
+    } else if (e.phase === 'blocked') {
+      subEl.textContent = e.message || 'Blocked';
+    } else if (e.phase === 'done') {
+      finished = true;
+      for (const li of rows) {
+        const m = li.querySelector('.mark');
+        if (m.classList.contains('pending')) { m.className = 'mark ok'; m.textContent = MARKS.ok; }
+        else if (m.classList.contains('active')) { m.className = 'mark ok'; m.textContent = MARKS.ok; }
+      }
+      statusEl.textContent = e.message || 'Finished';
+      cancelBtn.textContent = 'Close';
+      cancelBtn.classList.remove('primary');
+    }
+  });
+
+  cancelBtn.addEventListener('click', () => {
+    if (finished) { window.progress.close(); return; }
+    cancelBtn.disabled = true;
+    cancelBtn.textContent = 'Cancelling…';
+    statusEl.textContent = 'Finishing the current step';
+    window.progress.cancel();
+  });
+</script>

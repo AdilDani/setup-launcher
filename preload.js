@@ -20,6 +20,13 @@ contextBridge.exposeInMainWorld('api', {
   setStepEnabled: (id, index, enabled) => call('setups:setStepEnabled', id, index, enabled),
   validate: (id) => call('setups:validate', id),
   run: (id) => call('setups:run', id),
+  cancelRun: () => call('setups:cancel'),
+
+  revert: (id) => call('setups:revert', id),
+  backupInfo: (id) => call('setups:backupInfo', id),
+
+  setHotkey: (id, accelerator) => call('setups:setHotkey', id, accelerator),
+  hotkeyStatus: () => call('system:hotkeyStatus'),
 
   captureWindows: () => call('capture:windows'),
   captureCreate: (opts) => call('capture:create', opts),

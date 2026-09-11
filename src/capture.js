@@ -15,6 +15,8 @@ const execFileAsync = promisify(execFile);
 const win32 = require('./win32');
 const layout = require('./layout');
 const displaysMod = require('./displays');
+const virtualDesktops = require('./desktops');
+const browserTabs = require('./tabs');
 const { KNOWN } = require('./apps');
 
 /** exe name -> friendly alias, derived from the resolver's own table. */
@@ -109,7 +111,58 @@ function placeFor(win, monitors) {
   return monitors.length > 1 ? { preset: 'maximized', monitor: ref } : 'maximized';
 }
 
-function stepForWindow(win, cmdlines, monitors) {
+/**
+ * Which virtual desktop a window sits on, as an index into the desktop list.
+ * Null when there is only one desktop, so single-desktop setups stay free of a
+ * field that would only ever say zero.
+ */
+function desktopIndexFor(win, desktopOrder) {
+  if (!desktopOrder || desktopOrder.length < 2) return null;
+  const id = virtualDesktops.windowDesktopId(win.handle);
+  if (!id) return null;
+  const i = desktopOrder.indexOf(id);
+  return i < 0 ? null : i;
+}
+
+function stepForWindow(win, cmdlines, monitors, desktopOrder, tabsByBrowser) {
+  const step = describeStep(win, cmdlines, monitors);
+  const desktop = desktopIndexFor(win, desktopOrder);
+  if (desktop != null) step.desktop = desktop;
+  if (step.type === 'browser') fillTabs(step, win, tabsByBrowser);
+  return step;
+}
+
+/**
+ * Fill in the tabs a browser window was showing.
+ *
+ * Whatever cannot be recovered is named in the note rather than dropped: a step
+ * that silently restores 18 of 20 tabs is worse than one that restores 18 and
+ * says which two are missing.
+ */
+function fillTabs(step, win, tabsByBrowser) {
+  const found = tabsByBrowser && tabsByBrowser.get(String(win.process || '').toLowerCase());
+  const forWindow = found && found.byPid.get(win.pid);
+  if (!forWindow || !forWindow.tabs.length) {
+    step._note = `was showing "${win.title}" — add the URLs you want in "tabs"`;
+    return;
+  }
+
+  step.tabs = forWindow.tabs.map((t) => t.url);
+  const { exact, url, fuzzy, missed } = forWindow.stats;
+  const recovered = exact + url + fuzzy;
+  const ageMin = found.sessionAgeMs != null ? Math.round(found.sessionAgeMs / 60000) : null;
+
+  if (missed) {
+    step._note = `${recovered} of ${recovered + missed} tabs recovered. `
+      + `Not found (opened since the browser last saved, ${ageMin ?? '?'} min ago): `
+      + forWindow.unmatched.slice(0, 6).map((t) => `"${t}"`).join(', ')
+      + (forWindow.unmatched.length > 6 ? `, +${forWindow.unmatched.length - 6} more` : '');
+  } else if (fuzzy) {
+    step._note = `${recovered} tabs recovered; ${fuzzy} matched on a changed title — check those.`;
+  }
+}
+
+function describeStep(win, cmdlines, monitors) {
   const alias = aliasFor(win);
   const proc = String(win.process || '').toLowerCase();
   const cmdline = cmdlines.get(win.pid);
@@ -180,16 +233,32 @@ async function captureSetup(opts = {}) {
   const exclude = new Set((opts.exclude || []).map((s) => s.toLowerCase()));
   const only = opts.only ? new Set(opts.only) : null;
 
-  const windows = win32.listWindows()
+  // Windows on other desktops are cloaked, so they are only visible to the
+  // enumeration when it is asked for them explicitly.
+  const desktopOrder = virtualDesktops.listDesktops();
+  const windows = win32.listWindows({ otherDesktops: desktopOrder.length > 1 })
     .filter((w) => w.bounds)
     .filter((w) => w.pid !== process.pid)   // never capture the manager itself
     .filter((w) => !exclude.has(String(w.process || '').toLowerCase()))
     .filter((w) => (only ? only.has(w.id) : true));
 
-  const cmdlines = await readCommandLines();
+  // Both are slow and independent, so pay for them once, together.
+  const browserProcs = [...new Set(windows.map((w) => String(w.process || '').toLowerCase()))]
+    .filter((p) => browserTabs.isSupported(p));
+  const [cmdlines, tabsByBrowser] = await Promise.all([
+    readCommandLines(),
+    opts.tabs === false || !browserProcs.length
+      ? Promise.resolve(new Map())
+      : browserTabs.readAllBrowserTabs({ processNames: browserProcs }),
+  ]);
 
-  // Back-to-front, so the window that was on top ends up focused at the end.
-  const steps = windows.slice().reverse().map((w) => stepForWindow(w, cmdlines, monitors));
+  // Back-to-front, so the window that was on top ends up focused at the end;
+  // and grouped by desktop, so a run switches once per desktop rather than
+  // ping-ponging between them.
+  const ordered = windows.slice().reverse();
+  const steps = ordered
+    .map((w) => stepForWindow(w, cmdlines, monitors, desktopOrder, tabsByBrowser))
+    .sort((a, b) => (a.desktop || 0) - (b.desktop || 0));
 
   const doc = {
     name: opts.name || 'Captured setup',
@@ -202,6 +271,11 @@ async function captureSetup(opts = {}) {
     })),
     steps,
   };
+
+  // Desktop guids are regenerated whenever a desktop is created, so they are
+  // recorded for reference only: steps address desktops by index, which is what
+  // survives into a later session.
+  if (desktopOrder.length > 1) doc.desktops = desktopOrder.length;
 
   // A multi-monitor capture only makes sense on the screens it was taken from,
   // so record which ones it needs. Requiring only the monitors actually used
@@ -225,22 +299,26 @@ async function captureSetup(opts = {}) {
 /** Window list for the capture picker, with the alias each one would use. */
 async function listCapturable({ nameOverrides = {} } = {}) {
   const monitors = await displaysMod.listDisplaysAsync({ refresh: true, nameOverrides });
-  return win32.listWindows().filter((w) => w.pid !== process.pid).map((w) => {
-    const mon = monitors[w.monitorIndex] || monitors[0];
-    return {
-      id: w.id,
-      title: w.title,
-      process: w.process,
-      exePath: w.exePath,
-      alias: aliasFor(w),
-      bounds: w.bounds,
-      maximized: w.maximized,
-      monitorIndex: w.monitorIndex,
-      monitorKey: mon ? mon.key : null,
-      monitorName: mon ? mon.name : null,
-      place: placeFor(w, monitors),
-    };
-  });
+  const desktopOrder = virtualDesktops.listDesktops();
+  return win32.listWindows({ otherDesktops: desktopOrder.length > 1 })
+    .filter((w) => w.pid !== process.pid)
+    .map((w) => {
+      const mon = monitors[w.monitorIndex] || monitors[0];
+      return {
+        id: w.id,
+        title: w.title,
+        process: w.process,
+        exePath: w.exePath,
+        alias: aliasFor(w),
+        bounds: w.bounds,
+        maximized: w.maximized,
+        monitorIndex: w.monitorIndex,
+        monitorKey: mon ? mon.key : null,
+        monitorName: mon ? mon.name : null,
+        desktop: desktopIndexFor(w, desktopOrder),
+        place: placeFor(w, monitors),
+      };
+    });
 }
 
 module.exports = { captureSetup, listCapturable, parseCommandLine };

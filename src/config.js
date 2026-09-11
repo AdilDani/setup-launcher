@@ -11,6 +11,16 @@ const DEFAULTS = {
   startupDelaySeconds: 5,
   closeToTray: true,
   runOnDoubleClick: true,
+  // Summons the manager window. Off by default: claiming a global chord on
+  // first launch, before the user has asked for one, is the kind of thing that
+  // quietly breaks a shortcut they already rely on somewhere else.
+  openHotkey: null,
+  // Read the browser's own crash-recovery file during a capture, to fill in the
+  // tabs a window was showing. On by default: it only runs during a capture the
+  // user started, reads only their own browser's data, and nothing leaves the
+  // machine — but it is someone else's application's data, so it stays visible
+  // and switchable rather than silent.
+  captureBrowserTabs: true,
 };
 
 function read() {

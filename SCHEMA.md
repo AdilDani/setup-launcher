@@ -18,6 +18,25 @@ Only `name` and `steps` matter to the runner. Steps run in order; a step that
 fails is logged and the run continues. `requires` is checked *before* anything
 launches — see *Monitors* below.
 
+### Running a setup from the keyboard
+
+A setup can claim a global shortcut:
+
+```json
+{ "name": "Work", "hotkey": "Ctrl+Alt+1", "steps": [ ... ] }
+```
+
+Pressing it applies that setup from anywhere, showing only the progress panel —
+the manager never comes to the front. Windows gives a shortcut to one program
+only, so a combination something else already owns will not register; the app
+says so rather than leaving you with a key that quietly does nothing.
+
+This works while Setup Launcher is running. To apply a setup without the app
+open, use a desktop shortcut.
+
+There is also one app-wide shortcut, set in Settings rather than here, which
+just summons the manager window. It is off until you set it.
+
 ### Turning a step off
 
 Any step may carry `"enabled": false`, and is then skipped instead of run:
@@ -67,6 +86,14 @@ switched back on without retyping it. Omit the field for the normal case;
 | `focus` | leave this window focused |
 | `waitMs` | how long to wait for the window (default 15000) |
 | `after` | pause in ms after this step |
+| `desktop` | which virtual desktop to open on — see *Virtual desktops* |
+| `admin` | launch elevated, raising a UAC prompt |
+
+`admin` comes with a caveat worth knowing before you use it: Windows will not
+let a normal program move, resize or focus an elevated window. The app still
+launches, but its `place` is ignored, and the run log says so rather than
+failing silently. To position elevated windows, Setup Launcher must itself be
+running as administrator.
 
 By default a `launch` step **reuses** an already-open window of that app and
 just repositions it, rather than opening a duplicate.
@@ -87,6 +114,39 @@ just repositions it, rather than opening a duplicate.
 Opens one new window containing those tabs. `newWindow` defaults to `true`
 here. Chromium browsers and Firefox both work; the command line differs and is
 handled for you.
+
+#### Tabs are filled in when you capture
+
+Capturing a Chrome, Edge or Brave window fills `tabs` in for you, without any
+browser extension. Two sources are combined:
+
+- **Which tabs are open, and in what order** — read from the accessibility
+  layer Windows provides for screen readers, which reports the tab strip live.
+  It gives titles only, never addresses.
+- **Which address goes with which title** — read from the file the browser
+  continuously writes so it can restore your tabs after a crash.
+
+The browser holds the file for the *current* session open and will not let
+anything else read it, but it starts a fresh one every few minutes and releases
+the last, so the snapshot is usually a minute or two old. Matching the live
+titles against it recovers the addresses.
+
+A tab opened since that snapshot cannot be recovered. Those are named in the
+step's `_note` rather than dropped, so you know exactly what to paste in:
+
+```json
+{
+  "type": "browser",
+  "browser": "chrome",
+  "tabs": ["https://mangadex.org/title/blame", "..."],
+  "_note": "49 of 50 tabs recovered. Not found (opened since the browser last saved, 3 min ago): \"Not What I Needed | YouTube Music\""
+}
+```
+
+Firefox is not covered — it stores sessions in a different format.
+
+To turn this off, set `captureBrowserTabs` to `false` in Settings. Nothing is
+read unless you start a capture, and nothing leaves your machine.
 
 ### `open` — open a file, folder or URL with the shell
 
@@ -123,6 +183,15 @@ exits and fails the step on a non-zero code unless `ignoreExitCode` is set.
 ```
 
 `close` sends WM_CLOSE, so apps can still prompt to save — it is not a kill.
+
+### `desktop` — switch virtual desktop
+
+```json
+{ "type": "desktop", "desktop": 1, "label": "comms screen" }
+```
+
+Everything after it lands on that desktop. See *Virtual desktops* below; most
+setups do not need this step, because any step can carry `desktop` itself.
 
 ---
 
@@ -240,6 +309,56 @@ than applying a partial layout.
 
 A capture on more than one monitor writes `requires.monitors` automatically,
 listing the monitors the captured windows actually sit on.
+
+---
+
+## Virtual desktops
+
+Any step may name a virtual desktop, counted from zero:
+
+```json
+{ "type": "launch", "app": "code", "desktop": 1, "place": "left-half" }
+```
+
+The runner switches to that desktop before the step runs. That ordering is the
+whole trick: a window opens on whichever desktop is active, so there is never
+any need to move it afterwards — which matters because Windows refuses to let
+one program move another program's window between desktops at all.
+
+Desktops that do not exist yet are created. Steps are grouped by desktop when a
+setup is captured, so a run switches once per desktop instead of ping-ponging.
+
+There is also an explicit step, for switching without launching anything:
+
+```json
+{ "type": "desktop", "desktop": 2, "label": "reporting screen" }
+```
+
+A run ends by returning you to the desktop you started on. Override that on the
+setup:
+
+```json
+{ "name": "Work", "finishOnDesktop": 0, "steps": [ ... ] }
+```
+
+| value | effect |
+| --- | --- |
+| omitted | go back to the desktop the run started on |
+| a number | finish on that desktop |
+| `"stay"` | stop wherever the last step left you |
+
+### What this cannot do
+
+Desktops are addressed **by index, not identity**. Windows regenerates a
+desktop's id whenever one is created, and exposes no name for it, so there is
+nothing stable to key on the way monitors key on their hardware id. A setup
+that says `"desktop": 1` means "the second desktop", whatever is on it.
+
+Already-open windows are never moved between desktops. `move` and `focus` steps
+act on the desktop they find their target on.
+
+Switching is driven by the shell's own hotkeys, so it takes roughly half a
+second per desktop and you will see it happen.
 
 ---
 

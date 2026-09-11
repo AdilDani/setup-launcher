@@ -14,6 +14,7 @@ const koffi = require('koffi');
 const user32 = koffi.load('user32.dll');
 const kernel32 = koffi.load('kernel32.dll');
 const dwmapi = koffi.load('dwmapi.dll');
+const advapi32 = koffi.load('advapi32.dll');
 
 /* ---------------------------------------------------------------- types */
 
@@ -73,6 +74,12 @@ const OpenProcess = kernel32.func(
 const CloseHandle = kernel32.func('bool __stdcall CloseHandle(void *hObject)');
 const QueryFullProcessImageNameW = kernel32.func(
   'bool __stdcall QueryFullProcessImageNameW(void *hProcess, uint32_t dwFlags, _Out_ uint16_t *lpExeName, _Inout_ uint32_t *lpdwSize)');
+const GetCurrentProcess = kernel32.func('void * __stdcall GetCurrentProcess()');
+
+const OpenProcessToken = advapi32.func(
+  'bool __stdcall OpenProcessToken(void *ProcessHandle, uint32_t DesiredAccess, _Out_ void **TokenHandle)');
+const GetTokenInformation = advapi32.func(
+  'bool __stdcall GetTokenInformation(void *TokenHandle, int TokenInformationClass, _Out_ uint8_t *TokenInformation, uint32_t TokenInformationLength, _Out_ uint32_t *ReturnLength)');
 
 // One binding taking a raw byte buffer: the attribute's shape depends on which
 // attribute you ask for, so decoding happens on our side.
@@ -92,6 +99,8 @@ const MONITOR_DEFAULTTONEAREST = 2;
 const DWMWA_EXTENDED_FRAME_BOUNDS = 9, DWMWA_CLOAKED = 14;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 const WM_CLOSE = 0x0010;
+const TOKEN_QUERY = 0x0008;
+const TokenElevation = 20;
 
 // Window classes that belong to the shell itself, never to a real app.
 const SHELL_CLASSES = new Set([
@@ -181,6 +190,71 @@ function getProcessPath(pid) {
   }
 }
 
+/**
+ * Whether a process runs elevated ("as administrator").
+ *
+ * This matters because Windows refuses to let a normal process move, resize or
+ * message an elevated one — see isElevationBlocked. A null means we could not
+ * tell, usually a system process we may not open at all.
+ */
+function isProcessElevated(pid) {
+  if (!pid) return null;
+  const h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+  if (!h) return null;
+  let token = null;
+  try {
+    const out = [null];
+    if (!OpenProcessToken(h, TOKEN_QUERY, out) || !out[0]) return null;
+    token = out[0];
+    const buf = Buffer.alloc(4);
+    const len = new Uint32Array(1);
+    if (!GetTokenInformation(token, TokenElevation, buf, 4, len)) return null;
+    return buf.readUInt32LE(0) !== 0;
+  } catch {
+    return null;
+  } finally {
+    if (token) CloseHandle(token);
+    CloseHandle(h);
+  }
+}
+
+let selfElevated = null;
+
+/** Whether Setup Launcher itself is running elevated. */
+function isSelfElevated() {
+  if (selfElevated !== null) return selfElevated;
+  try {
+    const out = [null];
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, out) || !out[0]) {
+      selfElevated = false;
+      return selfElevated;
+    }
+    const buf = Buffer.alloc(4);
+    const len = new Uint32Array(1);
+    selfElevated = GetTokenInformation(out[0], TokenElevation, buf, 4, len)
+      ? buf.readUInt32LE(0) !== 0
+      : false;
+    CloseHandle(out[0]);
+  } catch {
+    selfElevated = false;
+  }
+  return selfElevated;
+}
+
+/**
+ * Whether Windows will refuse to let us touch this window.
+ *
+ * User Interface Privilege Isolation blocks a normal-integrity process from
+ * manipulating a higher-integrity window at all — SetWindowPos simply fails and
+ * reports nothing useful. Knowing this in advance turns a silent no-op into an
+ * explanation the user can act on.
+ */
+function isElevationBlocked(hwnd) {
+  if (isSelfElevated()) return false;   // elevated: nothing is above us
+  const elevated = isProcessElevated(getProcessId(hwnd));
+  return elevated === true;
+}
+
 function isCloaked(hwnd) {
   const buf = Buffer.alloc(4);
   if (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, buf, 4) !== 0) return false;
@@ -227,14 +301,26 @@ function getFrameInsets(hwnd) {
   };
 }
 
-function isManageableWindow(hwnd) {
+/**
+ * @param {object} opts
+ *   otherDesktops  keep windows sitting on another virtual desktop, which are
+ *                  cloaked and so excluded by default
+ */
+function isManageableWindow(hwnd, { otherDesktops = false } = {}) {
   if (!IsWindowVisible(hwnd)) return false;
   const ex = Number(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
   const style = Number(GetWindowLongPtrW(hwnd, GWL_STYLE));
   if (style & WS_CHILD) return false;
   if (ex & WS_EX_TOOLWINDOW) return false;
   if (GetWindow(hwnd, GW_OWNER)) return false;   // dialogs, popups
-  if (isCloaked(hwnd)) return false;             // suspended UWP, other desktops
+  if (isCloaked(hwnd)) {
+    // Windows on another virtual desktop are cloaked exactly like suspended UWP
+    // apps and shell surfaces. What separates them is desktop membership: a
+    // real window belongs to some desktop, while the others belong to none and
+    // report the null guid.
+    if (!otherDesktops) return false;
+    if (!require('./desktops').windowDesktopId(hwnd)) return false;
+  }
   if (SHELL_CLASSES.has(getClassName(hwnd))) return false;
   if (!getWindowTitle(hwnd).trim()) return false;
   const b = getFrameBounds(hwnd);
@@ -242,11 +328,11 @@ function isManageableWindow(hwnd) {
 }
 
 /** Every real, user-facing top-level window, front-most first. */
-function listWindows({ all = false } = {}) {
+function listWindows({ all = false, otherDesktops = false } = {}) {
   const found = [];
   const cb = koffi.register((hwnd) => {
     try {
-      if (all || isManageableWindow(hwnd)) found.push(describeWindow(hwnd));
+      if (all || isManageableWindow(hwnd, { otherDesktops })) found.push(describeWindow(hwnd));
     } catch { /* window died mid-enumeration */ }
     return true;
   }, koffi.pointer(WNDENUMPROC));
@@ -420,4 +506,5 @@ module.exports = {
   getFrameBounds, getWindowRect, getWindowTitle, getClassName,
   getProcessId, getProcessPath, monitorIndexForWindow, isCloaked,
   windowStillExists, isManageableWindow,
+  isProcessElevated, isSelfElevated, isElevationBlocked,
 };
