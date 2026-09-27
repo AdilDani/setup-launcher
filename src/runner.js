@@ -84,6 +84,7 @@ function spawnDetached(cmd, args, opts = {}) {
     windowsHide: !!opts.hidden,
     cwd: opts.cwd || undefined,
     env: opts.env ? { ...process.env, ...opts.env } : process.env,
+    windowsVerbatimArguments: !!opts.verbatim,
   });
   child.unref();
   return child;
@@ -113,6 +114,16 @@ function launchResolved(resolved, args, opts) {
   }
   switch (resolved.kind) {
     case 'exe':
+      // Node refuses to spawn .bat/.cmd directly (EINVAL since the 2024
+      // BatBadBut fix); they have to go through cmd.exe.
+      if (/\.(bat|cmd)$/i.test(resolved.target)) {
+        // /s + one outer pair of quotes is the only form where cmd keeps every
+        // inner quote, whatever mix of spaced paths and arguments follows.
+        const line = [resolved.target, ...resolved.extraArgs, ...args]
+          .map((a) => (/[\s"]/.test(a) ? `"${String(a).replace(/"/g, '""')}"` : a)).join(' ');
+        return spawnDetached('cmd.exe', ['/d', '/s', '/c', `"${line}"`],
+          { ...opts, hidden: true, verbatim: true });
+      }
       return spawnDetached(resolved.target, [...resolved.extraArgs, ...args], opts);
     case 'appsfolder':
       return spawnDetached('explorer.exe', [`shell:AppsFolder\\${resolved.target}`], opts);
@@ -191,9 +202,12 @@ async function runLaunchStep(step, ctx) {
   };
 
   // Reuse an already-open window instead of stacking duplicates, unless the
-  // step explicitly wants a fresh one.
+  // step explicitly wants a fresh one. A browser step with tabs always
+  // launches: with newWindow false that is what adds the tabs to the open
+  // window (or starts the browser with them, if none is running).
   const wantsNew = step.newWindow === true || (isBrowser && step.newWindow !== false);
-  if (!wantsNew && step.reuse !== false) {
+  const addsTabs = isBrowser && (step.tabs || []).some(Boolean);
+  if (!wantsNew && !addsTabs && step.reuse !== false) {
     const existing = findWindows(matchSpec);
     if (existing.length) {
       log('reuse', `${appName}: reusing open window "${trim(existing[0].title)}"`);
@@ -273,8 +287,12 @@ function runCommandStep(step, ctx) {
     const child = usePs
       ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd],
               { detached: !step.wait, stdio: 'ignore', windowsHide: step.hidden !== false, cwd: step.cwd })
+      // Verbatim: Node would otherwise escape quotes inside the command as \",
+      // which cmd.exe does not understand, so `-File "C:\x.ps1"` arrives with
+      // literal quotes in the path.
       : spawn('cmd.exe', ['/c', cmd],
-              { detached: !step.wait, stdio: 'ignore', windowsHide: step.hidden !== false, cwd: step.cwd });
+              { detached: !step.wait, stdio: 'ignore', windowsHide: step.hidden !== false, cwd: step.cwd,
+                windowsVerbatimArguments: true });
 
     if (!step.wait) { child.unref(); return resolve(null); }
     child.on('error', reject);

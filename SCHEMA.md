@@ -115,6 +115,18 @@ Opens one new window containing those tabs. `newWindow` defaults to `true`
 here. Chromium browsers and Firefox both work; the command line differs and is
 handled for you.
 
+#### Adding tabs to the browser you already have open
+
+```json
+{ "type": "browser", "browser": "chrome", "tabs": ["http://localhost:5173"], "newWindow": false }
+```
+
+With `newWindow: false` the tabs are added to the browser's most recent
+window, and if the browser is not running it starts with them — one step
+covers both cases. Leave out `place` here unless you mean it: there is no new
+window to position, so it would move the window the tabs landed in.
+(Chromium only; Firefox always opens a new window.)
+
 #### Tabs are filled in when you capture
 
 Capturing a Chrome, Edge or Brave window fills `tabs` in for you, without any

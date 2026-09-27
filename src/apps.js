@@ -119,7 +119,10 @@ function firstExisting(candidates) {
 function fromPath(name) {
   try {
     const out = execFileSync('where.exe', [name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    const first = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0];
+    const hits = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    // Prefer a real exe: JetBrains puts foo.bat next to foo64.exe in bin, and
+    // `where` can list the script first.
+    const first = hits.find((p) => /\.exe$/i.test(p)) || hits[0];
     return exists(first) ? first : null;
   } catch { return null; }
 }
