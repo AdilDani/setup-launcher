@@ -3,14 +3,25 @@
 Define desktop setups — which apps open, where their windows go, which tabs
 load, which commands run — and apply one with a double-click or at login.
 
+## Install
+
+Download `Setup-Launcher-Setup-<version>.exe` from the
+[latest release](https://github.com/AdilDani/setup-launcher/releases/latest)
+and run it. It installs for your user only (no admin rights) and puts
+**Setup Launcher** on your desktop and in the Start menu. Windows only.
+
+The app is not code-signed, so SmartScreen may warn the first time:
+**More info → Run anyway**.
+
+### From source
+
 ```
 npm install
 npm run rebuild-app
 ```
 
-That builds and installs the app, putting **Setup Launcher** on your desktop
-and in the Start menu. After that it is an ordinary Windows app: no terminal,
-no Node needed to run it.
+That builds and installs the app the same way. After that it is an ordinary
+Windows app: no terminal, no Node needed to run it.
 
 ## How it works
 
@@ -25,9 +36,16 @@ to keep. It records each window's position, the app behind it and that
 process's real command line, so a captured step can reopen an editor on the
 right folder rather than just launching a bare app.
 
-**New from prompt** — describe what you want in words. This saves a draft and
-copies a request to your clipboard; paste it into Claude Code and the steps get
-written into the file. Reload in the app (F5) and the setup is ready.
+**New from prompt** — describe what you want in words. The app asks first,
+then saves a draft and copies a request to your clipboard. The request carries
+the whole step format, so it works in any assistant: Claude, ChatGPT, Gemini,
+or a coding agent such as Claude Code. Copy the assistant's reply and press
+**Paste reply** on the draft to fill in the steps.
+
+Setup Launcher never contacts an AI and never runs anything on its behalf. If
+a reply includes `run` steps (shell commands), the app lists every command and
+asks before saving them, since they would run on your PC each time the setup
+does. Read them, switch off or edit any you do not want.
 
 Either way the result is an editable JSON file. The **JSON** tab edits it
 in-place with validation on save, or open it in your editor of choice.
@@ -99,8 +117,7 @@ reinstalling. `npm run rebuild-app -- --no-install` builds the installer only.
 Setups live **outside** the install directory on purpose, so rebuilding,
 reinstalling or uninstalling never touches them. The bundled example is copied
 in on first run only. Override the location with `SETUP_LAUNCHER_DIR`; the app
-shows the active path in its footer and embeds it in the "copy request for
-Claude Code" text.
+shows the active path in its footer.
 
 Uninstall via Windows Settings → Apps. Your setups are left in place.
 
@@ -123,7 +140,7 @@ tools/probe.js   CLI: inspect windows, resolve an app, dry-run a plan
 setups/          examples seeded into the real setups folder on first run
 ```
 
-`npm test` runs the placement and monitor-requirement tests.
+`npm test` runs the placement, monitor-requirement, tab and paste-reply tests.
 
 ## Notes
 
@@ -138,3 +155,15 @@ recreate that window properly.
 
 The app is unsigned, so Windows SmartScreen may warn on first install
 ("More info" → "Run anyway"). Signing it would need a code-signing certificate.
+
+## Releasing
+
+Bump `version` in `package.json`, commit, then push a tag:
+
+```
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+The Release workflow (`.github/workflows/release.yml`) runs the tests on
+Windows, builds the installer and attaches it to a GitHub release for that tag.

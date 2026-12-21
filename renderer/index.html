@@ -42,7 +42,7 @@
         <p class="muted">
           <strong>Capture layout</strong> snapshots the windows you have open right now.<br />
           <strong>New from prompt</strong> saves a description and copies a request
-          you can paste into Claude Code to have the steps written for you.
+          you can paste into an AI assistant to have the steps written for you.
         </p>
       </div>
 
@@ -73,14 +73,17 @@
           <div id="d-prompt-box" class="prompt-box hidden">
             <div class="prompt-box-head">
               <span class="badge">Prompt</span>
-              <button id="btn-copy-request" class="link-btn">Copy request for Claude Code</button>
+              <span class="inline">
+                <button id="btn-copy-request" class="link-btn">Copy request</button>
+                <button id="btn-paste-reply" class="link-btn" title="Fill in the steps from the assistant's reply on your clipboard">Paste reply</button>
+              </span>
             </div>
             <p id="d-prompt"></p>
           </div>
           <ol id="d-steps" class="steps"></ol>
           <div id="d-no-steps" class="empty-small hidden">
             <p>This setup has no steps yet.</p>
-            <p class="muted">Paste the copied request into Claude Code and the plan will be written here.</p>
+            <p class="muted">Paste the copied request into an AI assistant, copy its reply, then press <strong>Paste reply</strong>.</p>
           </div>
         </section>
 
@@ -204,7 +207,8 @@
       <textarea id="prompt-text" rows="7" placeholder="Open VS Code on C:\projects\api on the left half of the screen, Chrome with Gmail and Jira on the right half, and start Docker Desktop minimised."></textarea>
       <p class="muted tiny">
         This saves a draft and copies a request to your clipboard. Paste it into
-        Claude Code and the steps get written straight into this setup.
+        an AI assistant (Claude, ChatGPT, Gemini…), copy its reply, then press
+        <strong>Paste reply</strong> on the draft. Nothing is sent anywhere by this app.
       </p>
       <div class="modal-actions">
         <button id="prompt-cancel" class="btn">Cancel</button>

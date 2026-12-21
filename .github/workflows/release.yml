@@ -1,0 +1,46 @@
+# Builds the Windows installer and attaches it to a GitHub release.
+# Runs when a version tag is pushed (git tag v0.2.0 && git push origin v0.2.0),
+# or by hand from the Actions tab for a tag that already exists.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and release, e.g. v0.2.0
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run icon
+      - run: npx electron-builder --win --publish never
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: Setup Launcher ${{ github.event.inputs.tag || github.ref_name }}
+          files: build/*.exe
+          fail_on_unmatched_files: true
+          body: |
+            **Download `Setup-Launcher-Setup-*.exe` below and run it.** It installs for your user only (no admin rights) and puts Setup Launcher on your desktop and in the Start menu. Windows only.
+
+            The app is not code-signed, so Windows SmartScreen may warn on first run: choose **More info → Run anyway**.
+
+            Your setups are kept in `%APPDATA%\setup-launcher\setups`, outside the install, so updating or uninstalling never touches them.
+
+            **New from prompt** does not contact any AI and runs nothing by itself. It copies a request you paste into the assistant of your choice (Claude, ChatGPT, Gemini…); you then paste the reply back. If the reply contains commands, the app lists them and asks before saving.

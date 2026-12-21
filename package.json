@@ -6,7 +6,7 @@
   "scripts": {
     "start": "electron .",
     "probe": "node tools/probe.js",
-    "test": "node tools/test-multimonitor.js && node tools/test-tabs.js",
+    "test": "node tools/test-multimonitor.js && node tools/test-tabs.js && node tools/test-reply.js",
     "icon": "node tools/make-icon.js",
     "build": "npm run icon && electron-builder --win",
     "rebuild-app": "node tools/rebuild.js"
@@ -23,6 +23,8 @@
     "files": [
       "main.js",
       "preload.js",
+      "progress-preload.js",
+      "SCHEMA.md",
       "src/**/*",
       "renderer/**/*",
       "setups/*.json",

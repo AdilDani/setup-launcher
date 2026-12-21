@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('api', {
   saveRaw: (id, text) => call('setups:saveRaw', id, text),
   create: (doc) => call('setups:create', doc),
   createDraft: (name, prompt) => call('setups:createDraft', name, prompt),
+  applyReply: (id, text, dryRun) => call('setups:applyReply', id, text, dryRun),
+  schema: () => call('system:schema'),
   remove: (id) => call('setups:delete', id),
   rename: (id, name) => call('setups:rename', id, name),
   setStepEnabled: (id, index, enabled) => call('setups:setStepEnabled', id, index, enabled),
@@ -54,6 +56,7 @@ contextBridge.exposeInMainWorld('api', {
   openExternal: (url) => call('shell:openExternal', url),
 
   copy: (text) => clipboard.writeText(text),
+  paste: () => clipboard.readText(),
 
   onRunEvent: (cb) => {
     const listener = (_e, payload) => cb(payload);

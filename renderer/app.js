@@ -565,27 +565,62 @@ $('#btn-revert-json').addEventListener('click', () => {
 
 $('#btn-clear-log').addEventListener('click', () => { $('#run-log').textContent = ''; });
 
-$('#btn-copy-request').addEventListener('click', () => {
+// The request is self-contained (it carries the step format), so it works in
+// any assistant: Claude, ChatGPT, Gemini, or a coding agent. The app itself
+// never contacts an AI or runs anything on its behalf.
+async function buildRequest() {
   const doc = state.current;
-  const monitorText = state.monitors.map((m) =>
-    `monitor ${m.index}${m.primary ? ' (primary)' : ''}: work area ${m.workArea.w}x${m.workArea.h} at ${m.workArea.x},${m.workArea.y}`
+  const monitorText = (state.monitors || []).filter((m) => m.workArea).map((m) =>
+    `monitor ${m.index}${m.key ? ` (key ${m.key})` : ''}${m.primary ? ' (primary)' : ''}: work area ${m.workArea.w}x${m.workArea.h} at ${m.workArea.x},${m.workArea.y}`
   ).join('; ');
+  const schema = await window.api.schema().catch(() => '');
 
-  const request = [
-    `I use the Setup Launcher app at ${state.root.replace(/\\setups$/, '')}.`,
-    `Please write the steps for the setup saved at ${state.root}\\${state.selectedId}.json.`,
+  return [
+    'I use Setup Launcher, a Windows app that opens apps, places windows and loads browser tabs from a JSON "setup" file.',
+    'Please write the setup described below.',
     '',
     'What I want it to do:',
     doc.prompt || doc.description || '(describe here)',
     '',
     `My displays: ${monitorText || 'unknown'}.`,
     '',
-    `Read ${state.root.replace(/\\setups$/, '')}\\SCHEMA.md for the step format, then edit`,
-    `${state.selectedId}.json in place, filling in "steps" and keeping "name" and "prompt".`,
+    'Reply with the complete setup as a single JSON object in one ```json code block,',
+    `with "name": ${JSON.stringify(doc.name || state.selectedId)} and a "steps" array.`,
+    'Prefer "launch", "browser" and "open" steps. Only use a "run" step when a command is truly needed,',
+    'and say in a sentence what each command does.',
+    'If you need a path or a detail you do not know, use a clear placeholder and tell me what to fill in.',
+    '',
+    'The file format:',
+    '',
+    schema || '(format reference unavailable)',
   ].join('\n');
+}
 
-  window.api.copy(request);
-  toast('Request copied — paste it into Claude Code');
+$('#btn-copy-request').addEventListener('click', async () => {
+  window.api.copy(await buildRequest());
+  toast('Request copied. Paste it into your AI assistant.');
+});
+
+$('#btn-paste-reply').addEventListener('click', async () => {
+  const id = state.selectedId;
+  const text = window.api.paste();
+  if (!text.trim()) { toast('The clipboard is empty. Copy the assistant\'s reply first.', true); return; }
+  const preview = await guard(() => window.api.applyReply(id, text, true));
+  if (preview.commands.length) {
+    const list = preview.commands.map((c) => `  • ${c}`).join('\n');
+    const ok = confirm(
+      `This reply includes ${preview.commands.length === 1 ? 'a command' : `${preview.commands.length} commands`} `
+      + 'that will run on this PC every time you run the setup:\n\n'
+      + `${list}\n\n`
+      + 'Only continue if you understand what each one does. You can switch a step off, or edit it '
+      + 'in the JSON tab, before running.\n\nSave these steps?');
+    if (!ok) return;
+  }
+  const res = await guard(() => window.api.applyReply(id, text, false),
+    `${preview.stepCount} step${preview.stepCount === 1 ? '' : 's'} saved. Check them before you run the setup.`);
+  await refresh({ keepSelection: true });
+  await select(id);
+  if (res && res.validation && !res.validation.ok) toast(`Saved with problems: ${res.validation.problems[0]}`, true);
 });
 
 /* startup / desktop / rename / delete */
@@ -640,6 +675,17 @@ $('#btn-delete').addEventListener('click', async () => {
 /* -------------------------------------------------------- prompt modal */
 
 $('#btn-new-prompt').addEventListener('click', () => {
+  const ok = confirm(
+    'Create a setup from a description?\n\n'
+    + 'This will:\n'
+    + '  • save a draft setup holding your description (no steps yet)\n'
+    + '  • copy a request to your clipboard, for you to paste into an AI assistant '
+    + 'such as Claude, ChatGPT or Gemini\n\n'
+    + 'Setup Launcher does not contact any AI and runs nothing now. When the assistant '
+    + 'answers, copy its reply and press "Paste reply" to fill in the steps.\n\n'
+    + 'Steps can open apps and run commands on this PC, so read what the assistant wrote '
+    + 'before you run the setup.');
+  if (!ok) return;
   $('#prompt-name').value = '';
   $('#prompt-text').value = '';
   $('#modal-prompt').classList.remove('hidden');

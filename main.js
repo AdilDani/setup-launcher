@@ -303,6 +303,10 @@ function registerIpc() {
   });
   handle('setups:create', (doc) => setups.createSetup(doc));
   handle('setups:createDraft', (name, prompt) => setups.createDraftFromPrompt(name, prompt));
+  // The step format, embedded in the request the user copies to an assistant.
+  // Shipped with the app, so the request works on any machine.
+  handle('system:schema', () => fs.readFileSync(path.join(__dirname, 'SCHEMA.md'), 'utf8'));
+  handle('setups:applyReply', (id, text, dryRun) => setups.applyAssistantReply(id, text, { dryRun: !!dryRun }));
   handle('setups:delete', (id) => {
     const doc = (() => { try { return setups.readSetup(id); } catch { return null; } })();
     if (doc) shortcuts.removeDesktopShortcut(doc.name || id);

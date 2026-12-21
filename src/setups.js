@@ -8,8 +8,8 @@
  * packaged, so there is exactly one place to look. Override with
  * SETUP_LAUNCHER_DIR.
  *
- * The app shows this path in its footer and embeds it in the "copy request for
- * Claude Code" text, so it stays discoverable without being hard-coded anywhere.
+ * The app shows this path in its footer, so it stays discoverable without being
+ * hard-coded anywhere.
  */
 const fs = require('fs');
 const path = require('path');
@@ -244,6 +244,55 @@ function createDraftFromPrompt(name, prompt) {
   });
 }
 
+/**
+ * Pulls the setup JSON out of an assistant's reply. Replies usually wrap it in
+ * a ```json fence and some prose, so take the fenced block if there is one,
+ * else everything from the first "{" to the last "}".
+ */
+function extractJson(text) {
+  const src = String(text || '');
+  const fence = /```(?:json)?\s*\n([\s\S]*?)```/i.exec(src);
+  let body = fence ? fence[1] : '';
+  if (!fence) {
+    const starts = [src.indexOf('{'), src.indexOf('[')].filter((i) => i >= 0);
+    const start = starts.length ? Math.min(...starts) : -1;
+    const end = Math.max(src.lastIndexOf('}'), src.lastIndexOf(']'));
+    if (start >= 0 && end > start) body = src.slice(start, end + 1);
+  }
+  if (!body.trim()) throw new Error('No JSON found. Copy the assistant\'s whole reply, then try again.');
+  try {
+    return JSON.parse(body);
+  } catch (err) {
+    throw new Error(`The reply's JSON does not parse: ${err.message}`);
+  }
+}
+
+/** Every shell command a setup would execute, for showing before it is saved. */
+function commandsIn(doc) {
+  return (Array.isArray(doc && doc.steps) ? doc.steps : [])
+    .filter((s) => s && s.type === 'run' && s.command)
+    .map((s) => String(s.command));
+}
+
+/**
+ * Writes the steps from an assistant's reply into a draft. The draft keeps
+ * its own name and prompt; only the plan comes from the reply. A bare steps
+ * array is accepted too.
+ */
+function applyAssistantReply(id, text, { dryRun = false } = {}) {
+  const parsed = extractJson(text);
+  const reply = Array.isArray(parsed) ? { steps: parsed } : parsed;
+  if (!reply || !Array.isArray(reply.steps) || reply.steps.length === 0) {
+    throw new Error('The reply has no "steps". Ask the assistant for the complete setup JSON.');
+  }
+  const current = readSetup(id);
+  const next = { ...reply, name: current.name, prompt: current.prompt, createdFrom: current.createdFrom || 'prompt' };
+  if (!reply.description || /^Draft/.test(reply.description)) next.description = current.description && !/^Draft/.test(current.description) ? current.description : '';
+  const validation = validateSetup(next);
+  if (!dryRun) writeSetup(id, next);
+  return { validation, commands: commandsIn(next), stepCount: next.steps.length };
+}
+
 /** @returns {{ok:boolean, problems:string[]}} */
 function validateSetup(doc) {
   const problems = [];
@@ -344,6 +393,7 @@ function validateSetup(doc) {
 module.exports = {
   ROOT, BACKUP_DIR, ensureDir, listSetups, readSetup, readRaw, writeSetup, writeRaw,
   createSetup, createDraftFromPrompt, deleteSetup, renameSetup,
+  applyAssistantReply, extractJson, commandsIn,
   validateSetup, slugify, fileFor, uniqueId, KNOWN_TYPES,
   snapshot, revertSetup, hasBackup, backupInfo, deleteBackup, backupFileFor,
 };
