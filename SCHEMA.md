@@ -410,7 +410,7 @@ Store apps like Settings, Calculator or Terminal are found). So `"app":
   "steps": [
     {
       "type": "launch", "label": "API project", "app": "idea",
-      "args": ["C:\\projects\\makla-backend"],
+      "args": ["C:\\projects\\my-backend"],
       "place": "left-two-thirds", "waitMs": 40000
     },
     {
@@ -418,7 +418,7 @@ Store apps like Settings, Calculator or Terminal are found). So `"app":
       "tabs": ["https://mail.google.com", "https://jira.company.com/board"],
       "place": "right-third"
     },
-    { "type": "run", "label": "Start containers", "command": "docker compose -f C:\\projects\\makla-backend\\compose.yml up -d", "hidden": true },
+    { "type": "run", "label": "Start containers", "command": "docker compose -f C:\\projects\\my-backend\\compose.yml up -d", "hidden": true },
     { "type": "focus", "match": { "process": "idea64.exe" } }
   ]
 }
