@@ -715,16 +715,17 @@ $('#btn-capture').addEventListener('click', async () => {
   const monitors = payload.displays || [];
   $('#capture-name').value = '';
 
-  // Multi-monitor: show what is being captured and offer the count requirement.
+  // Multi-monitor: show which screens are in the capture, and offer to tie the
+  // setup to them (on by default) so it never lands on the wrong screens.
   const monBox = $('#capture-monitors');
   monBox.textContent = '';
   const multi = monitors.length > 1;
   monBox.classList.toggle('hidden', !multi);
-  $('#capture-count-row').classList.toggle('hidden', !multi);
-  $('#capture-require-count').checked = false;
+  $('#capture-screens-row').classList.toggle('hidden', !multi);
+  $('#capture-require-screens').checked = true;
   if (multi) {
     const intro = el('span', 'muted tiny');
-    intro.textContent = `${monitors.length} monitors — the setup will require the ones it uses:`;
+    intro.textContent = `Captured across ${monitors.length} screens:`;
     monBox.appendChild(intro);
     for (const m of monitors) {
       const chip = el('span', 'chip');
@@ -784,7 +785,7 @@ $('#capture-save').addEventListener('click', async () => {
       () => window.api.captureCreate({
         name,
         only,
-        requireExactCount: $('#capture-require-count').checked,
+        requireMonitors: $('#capture-require-screens').checked,
       }),
       'Setup captured')));
   } catch {

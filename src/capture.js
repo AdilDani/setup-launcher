@@ -289,7 +289,6 @@ async function captureSetup(opts = {}) {
         monitorNames: Object.fromEntries(
           monitors.filter((m) => ordered.includes(m.key)).map((m) => [m.key, m.name])),
       };
-      if (opts.requireExactCount) doc.requires.monitorCount = monitors.length;
     }
   }
 
