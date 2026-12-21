@@ -1,0 +1,9 @@
+[
+  { "id": 10482, "customer": "Lena Fischer", "items": 3, "total": 129.90, "status": "Shipped" },
+  { "id": 10483, "customer": "Omar Haddad", "items": 1, "total": 49.00, "status": "Processing" },
+  { "id": 10484, "customer": "Sofia Rossi", "items": 5, "total": 312.45, "status": "Shipped" },
+  { "id": 10485, "customer": "Kenji Sato", "items": 2, "total": 88.20, "status": "Pending" },
+  { "id": 10486, "customer": "Amara Okafor", "items": 4, "total": 196.75, "status": "Processing" },
+  { "id": 10487, "customer": "Lucas Martin", "items": 1, "total": 24.99, "status": "Shipped" },
+  { "id": 10488, "customer": "Priya Nair", "items": 6, "total": 405.10, "status": "Pending" }
+]

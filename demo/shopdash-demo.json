@@ -1,0 +1,39 @@
+{
+  "name": "ShopDash dev",
+  "description": "Both IDEs, the API and web servers, the app and mail in the browser, music",
+  "steps": [
+    {
+      "type": "launch", "label": "VS Code: frontend",
+      "app": "C:\\Tools\\VSCode\\Code.exe", "args": ["C:\\demo\\shopdash\\frontend"],
+      "place": { "grid": "3x2", "cell": 0 }, "waitMs": 30000
+    },
+    {
+      "type": "launch", "label": "IntelliJ IDEA: backend",
+      "app": "C:\\Tools\\IDEA\\bin\\idea64.exe", "args": ["C:\\demo\\shopdash\\backend"],
+      "place": { "grid": "3x2", "cell": 1 }, "waitMs": 120000
+    },
+    {
+      "type": "launch", "label": "Start the backend",
+      "app": "C:\\Windows\\System32\\conhost.exe",
+      "args": ["powershell.exe", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", "C:\\demo\\shopdash\\backend\\start.ps1"],
+      "match": { "process": "powershell.exe", "class": "ConsoleWindowClass" },
+      "reuse": false, "place": { "grid": "3x2", "cell": 3 }
+    },
+    {
+      "type": "launch", "label": "Start the frontend",
+      "app": "C:\\Windows\\System32\\conhost.exe",
+      "args": ["powershell.exe", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", "C:\\demo\\shopdash\\frontend\\start.ps1"],
+      "match": { "process": "powershell.exe", "class": "ConsoleWindowClass" },
+      "reuse": false, "place": { "grid": "3x2", "cell": 4 }, "after": 1500
+    },
+    {
+      "type": "browser", "label": "App, mail and chat", "browser": "edge",
+      "tabs": ["http://localhost:3000", "https://mail.google.com", "https://app.slack.com"],
+      "place": { "grid": "3x2", "cell": 2 }
+    },
+    {
+      "type": "launch", "label": "Spotify", "app": "spotify",
+      "place": { "grid": "3x2", "cell": 5 }, "waitMs": 30000
+    }
+  ]
+}

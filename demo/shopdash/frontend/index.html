@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>ShopDash</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header><b>ShopDash</b><span>Orders</span></header>
+  <main>
+    <section class="cards">
+      <div><small>Orders today</small><strong id="count">–</strong></div>
+      <div><small>Revenue</small><strong id="revenue">–</strong></div>
+      <div><small>To ship</small><strong id="pending">–</strong></div>
+    </section>
+    <table>
+      <thead><tr><th>Order</th><th>Customer</th><th>Items</th><th>Total</th><th>Status</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="5">Loading from the API…</td></tr></tbody>
+    </table>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
