@@ -1,15 +1,22 @@
-# Runs inside Windows Sandbox (started by run-demo.ps1). Installs the demo
-# apps, then records Setup Launcher applying the ShopDash setup.
-# This folder is mapped to C:\kit; downloads are cached in C:\kit\cache so a
-# second run starts much faster. Everything else vanishes with the sandbox.
+# Installs the demo apps, then records Setup Launcher applying the ShopDash
+# setup. Runs in one of two places:
+#  - Windows Sandbox, started by run-demo.ps1, with this folder mapped to C:\kit
+#  - a fresh, empty Windows user account, started by record-here.ps1 (for
+#    Windows Home, which has no Sandbox). Then -Tools and -Out are given.
+# Downloads are cached in cache\ beside this script, so a rerun is faster.
+param(
+  [string]$Tools = 'C:\Tools',
+  [string]$Out = ''
+)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$kit = 'C:\kit'
+$kit = $PSScriptRoot
 $cache = "$kit\cache"
-$out = "$kit\out"
-$tools = 'C:\Tools'
+$out = if ($Out) { $Out } else { "$kit\out" }
+$tools = $Tools
+$inSandbox = $env:USERNAME -eq 'WDAGUtilityAccount'
 New-Item -ItemType Directory -Force $cache, $out, $tools | Out-Null
 Start-Transcript "$out\sandbox-log.txt" | Out-Null
 
@@ -42,18 +49,24 @@ try {
   if (-not (Test-Path $launcher)) { throw "Setup Launcher did not install to $launcher" }
 
   Step 'Demo project'
+  Remove-Item 'C:\demo\shopdash' -Recurse -Force -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force 'C:\demo' | Out-Null
   Copy-Item "$kit\shopdash" 'C:\demo\shopdash' -Recurse -Force
   $setups = "$env:APPDATA\setup-launcher\setups"
   New-Item -ItemType Directory -Force $setups | Out-Null
-  Copy-Item "$kit\shopdash-demo.json" "$setups\shopdash-demo.json" -Force
+  # The setup names C:\Tools; point it at wherever the tools really go.
+  $json = (Get-Content "$kit\shopdash-demo.json" -Raw).Replace('C:\\Tools', $tools.Replace('\', '\\'))
+  Set-Content "$setups\shopdash-demo.json" $json -Encoding UTF8
 
   Step 'Edge: skip the first-run pages'
-  $edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
+  # Machine-wide in the sandbox (admin there); this account only otherwise.
+  $edge = if ($inSandbox) { 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' } else { 'HKCU:\SOFTWARE\Policies\Microsoft\Edge' }
   New-Item $edge -Force | Out-Null
   Set-ItemProperty $edge HideFirstRunExperience 1 -Type DWord
   Set-ItemProperty $edge DefaultBrowserSettingEnabled 0 -Type DWord
 
   Step 'VS Code'
+  Remove-Item "$tools\VSCode" -Recurse -Force -ErrorAction SilentlyContinue
   Expand-To (Get-Cached 'vscode.zip' 'https://update.code.visualstudio.com/latest/win32-x64-archive/stable') "$tools\VSCode"
   # Portable mode: settings live in data\. No welcome page, no trust prompt.
   New-Item -ItemType Directory -Force "$tools\VSCode\data\user-data\User" | Out-Null
@@ -67,9 +80,11 @@ try {
 
   Step 'IntelliJ IDEA Community'
   $ideaZip = Get-Cached 'idea.zip' 'https://data.services.jetbrains.com/products/download?code=IIC&platform=windowsZip'
+  Remove-Item "$tools\IDEA-unpacked" -Recurse -Force -ErrorAction SilentlyContinue
   Expand-To $ideaZip "$tools\IDEA-unpacked"
   $ideaExe = Get-ChildItem "$tools\IDEA-unpacked" -Recurse -Filter 'idea64.exe' | Select-Object -First 1
   if (-not $ideaExe) { throw 'idea64.exe not found in the download' }
+  Remove-Item "$tools\IDEA" -Recurse -Force -ErrorAction SilentlyContinue
   Move-Item $ideaExe.Directory.Parent.FullName "$tools\IDEA"
   # Skip the agreement, data-sharing, import and trust dialogs on first start.
   Add-Content "$tools\IDEA\bin\idea64.exe.vmoptions" @(
@@ -96,8 +111,9 @@ try {
 
   Step 'Ready to record'
   Add-Type -AssemblyName System.Windows.Forms
+  $prompt = if ($inSandbox) { 'Maximize the Windows Sandbox window now, then click OK.' } else { 'Close any other windows on this account, then click OK.' }
   [System.Windows.Forms.MessageBox]::Show(
-    "Maximize the Windows Sandbox window now, then click OK.`n`nRecording starts a few seconds later and takes about 90 seconds. Don't touch the sandbox while it records.",
+    "$prompt`n`nRecording starts a few seconds later and takes about 90 seconds. Don't touch the computer while it records.",
     'Setup Launcher demo') | Out-Null
 
   # Get this console out of the shot.
@@ -118,7 +134,7 @@ try {
   & $ffmpeg -y -loglevel error -ss 2 -i $mp4 -vf 'fps=10,scale=1280:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4' "$out\demo.gif"
   Copy-Item "$env:APPDATA\setup-launcher\setups\_startup.log" $out -ErrorAction SilentlyContinue
   Set-Content "$out\done.txt" 'ok'
-  Step "Done. The recording is in the demo\out folder on your PC. You can close the sandbox."
+  Step "Done. The recording is in $out"
 } catch {
   Write-Host ''
   Write-Host "Demo failed: $($_.Exception.Message)" -ForegroundColor Red
